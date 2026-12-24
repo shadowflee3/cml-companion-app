@@ -1,6 +1,6 @@
 # Changes
 
-## 0.5.2 (not released yet)
+## 0.5.2 (December 24, 2026)
 
 The first version with public code. It fixes what a review of the code found.
 
