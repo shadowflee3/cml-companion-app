@@ -12,7 +12,7 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 work=/tmp/cml-companion-build
 rm -rf /tmp/cml-companion-build
 mkdir -p "$work/src" "$work/cargo"
-cp -r Cargo.toml Cargo.lock build.rs rust-toolchain.toml src docs "$work/src/"
+cp -r Cargo.toml Cargo.lock build.rs rust-toolchain.toml src examples docs "$work/src/"
 unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS CARGO_TARGET_DIR
 export CARGO_HOME="$work/cargo" CARGO_INCREMENTAL=0
 # The linker would write the build time into the file.
