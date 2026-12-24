@@ -115,13 +115,26 @@ to it.
 2. Compare it with `SHA256SUMS.txt` under that version in
    [Releases](https://github.com/shadowflee3/cml-companion-app/releases). Capital and small letters don't matter.
 3. That only shows that you have the released file. To see that the released file was made from this code, build that
-   version yourself, as described below. Or look at the **Build** run of that version under **Actions**, where GitHub
-   built it and printed the same fingerprints.
+   version yourself, as described below. Or look under **Actions**, where GitHub built it and printed the same
+   fingerprints: in the **Build** run of 0.5.2, and in the **Publish release** run of every version after it.
 
 The match needs the same tools: Ubuntu 24.04 with its `mingw-w64`, `protobuf-compiler` and `nsis` packages. If Ubuntu
 updates those, the fingerprint can change even though the code didn't.
 
 Windows may say that the publisher is unknown. The app doesn't have a paid Microsoft code-signing certificate.
+
+### How a version is published
+
+This is how it works after 0.5.2:
+
+1. A new version is prepared in the open, in a folder `releases/<version>`. It holds the notes, the expected
+   fingerprints and the signature. The signature is made elsewhere, because the signing key isn't on GitHub.
+2. A maintainer starts **Publish release** under **Actions** by hand. Nothing else starts it.
+3. GitHub builds the app from this code. It only publishes if that build has the expected fingerprints, the signature
+   fits this file and this version, the changelog has the version and its date, and the version isn't out yet
+   (`scripts/check-release.sh`).
+
+An installed app doesn't update from GitHub. It gets the version once CML also puts it on cml.tools.
 
 ## Build it yourself
 
@@ -165,9 +178,10 @@ cargo run -- mock-payloads
 That prints the telemetry of a scripted test flight, with location and health on. It doesn't show the kill feed or the
 blueprint import: for those, see `event` in `src/kills.rs` and `add_blueprints` in `src/site.rs`.
 
-`scripts/check.sh` runs the formatting check, the lints, the tests and a check of the licence list. GitHub does the same
-after every change. It also sets the finished app up on Windows and uses it against a stand-in for cml.tools
-(`scripts/test-on-windows.ps1`), and measures what it costs (`scripts/measure-on-windows.ps1`).
+`scripts/check.sh` runs the formatting check, the lints, the tests, a check of the licence list and a test of the script
+that checks a release. GitHub does the same after every change. It also sets the finished app up on Windows and uses it
+against a stand-in for cml.tools (`scripts/test-on-windows.ps1`), and measures what it costs
+(`scripts/measure-on-windows.ps1`).
 
 The tests use a stand-in for the game too. Star Citizen itself can't run there, so how the app works with the real game
 is only tested by hand.
