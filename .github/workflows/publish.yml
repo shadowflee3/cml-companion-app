@@ -1,4 +1,4 @@
-# Publishes a prepared version under Releases. It only runs when a maintainer presses "Run workflow", and it uses no
+# Publishes a prepared version under Releases. It only runs when a maintainer presses "Run workflow". It uses no stored
 # secrets: the signature was made elsewhere, with a key that isn't on GitHub, and is only checked here.
 # It stops before publishing if anything in scripts/check-release.sh is wrong.
 name: Publish release
