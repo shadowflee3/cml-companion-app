@@ -3,7 +3,7 @@
 //! With automatic updates on (the default), a newer version is installed while the app isn't connected to Star Citizen.
 //! With them off, the app only says that there is one.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::ptr::null_mut;
 use std::time::Duration;
 
@@ -40,6 +40,7 @@ pub struct State {
 }
 
 struct Ready {
+    release: Release,
     file: PathBuf,
     /// Not asked for by the member, so it waits for a good moment.
     automatic: bool,
@@ -166,7 +167,7 @@ async fn download(site: String, release: Release, automatic: bool) {
     let mut shared = shared();
     shared.update.downloading = false;
     match result {
-        Ok(file) => shared.update.ready = Some(Ready { file, automatic }),
+        Ok(file) => shared.update.ready = Some(Ready { release, file, automatic }),
         Err(e) => {
             // Said once for each version if the member didn't ask for the update.
             if shared.update.tell_once(&release.version) || !automatic {
@@ -209,7 +210,7 @@ pub fn install_if_ready() -> bool {
     let Some(ready) = ready else {
         return false;
     };
-    if let Err(e) = replace_and_start(&ready.file) {
+    if let Err(e) = replace_and_start(&ready) {
         icon::balloon("Update didn't finish", &shorten(&e, 250));
         return false;
     }
@@ -217,9 +218,9 @@ pub fn install_if_ready() -> bool {
     true
 }
 
-fn replace_and_start(new: &Path) -> Result<(), String> {
+fn replace_and_start(ready: &Ready) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("this program's path is unknown: {e}"))?;
-    update::swap(&exe, new)?;
+    update::install(&ready.release, &exe, &ready.file)?;
     let started = std::process::Command::new(&exe).env(AFTER_UPDATE, "1").env(UPDATED_FROM, VERSION).spawn();
     started.map(drop).map_err(|e| format!("The new version is in place. Start CML Companion again to use it. ({e})"))
 }

@@ -52,7 +52,6 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    update::remove_leftovers();
 
     #[cfg(windows)]
     match args.first().map(String::as_str) {

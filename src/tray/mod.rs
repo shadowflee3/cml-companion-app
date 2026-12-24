@@ -37,7 +37,7 @@ use self::win32::{local_time, wide, APP_NAME};
 use crate::session::{self, Control, End, Game, GameLink, Note, Sink, GAME_ADDRESS};
 use crate::settings::Settings;
 use crate::site::SiteError;
-use crate::{config, secret};
+use crate::{config, secret, update};
 
 /// The tray icon was clicked.
 const WM_TRAY: u32 = WM_APP + 1;
@@ -142,6 +142,7 @@ pub fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     };
+    update::remove_leftovers();
     let runtime = crate::runtime();
     panel::register_class();
     win32::register_class(WINDOW_CLASS, Some(procedure));

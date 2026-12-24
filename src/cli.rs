@@ -170,7 +170,7 @@ async fn update_app(args: &[String]) -> Result<(), String> {
     }
     let exe = std::env::current_exe().map_err(|e| format!("Could not find the app file: {e}"))?;
     let new = update::download(&client, &site, &latest, &exe).await?;
-    update::swap(&exe, &new)?;
+    update::install(&latest, &exe, &new)?;
     println!("Updated to {}. Start the app again to use it.", latest.version);
     Ok(())
 }

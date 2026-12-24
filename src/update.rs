@@ -150,9 +150,16 @@ async fn download_signed_by(
     Ok(new)
 }
 
+/// Checks a downloaded version once more, because it may have waited for the game to close, and puts it in place.
+pub fn install(release: &Release, exe: &Path, new: &Path) -> Result<(), String> {
+    let bytes = std::fs::read(new).map_err(|e| format!("could not read the update: {e}"))?;
+    release.check_file(&bytes, SIGNING_KEY)?;
+    swap(exe, new)
+}
+
 /// Puts the new file in the place of `exe`. Windows can't delete a program that runs, but it can rename it, so the
 /// running file becomes `<exe>.old`. The next start removes it.
-pub fn swap(exe: &Path, new: &Path) -> Result<(), String> {
+fn swap(exe: &Path, new: &Path) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("could not replace the app: {e}");
     let old = with_suffix(exe, "old");
     // It is usually not there. If it can't be removed, the rename below says so.
@@ -165,7 +172,9 @@ pub fn swap(exe: &Path, new: &Path) -> Result<(), String> {
     })
 }
 
-/// Removes what an earlier update left next to the app.
+/// Removes what an earlier update left next to the app. Only the tray app does this, when it starts: a command could
+/// remove an update that the tray app is about to install.
+#[cfg(windows)]
 pub fn remove_leftovers() {
     let Ok(exe) = std::env::current_exe() else {
         return;
