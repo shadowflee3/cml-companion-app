@@ -12,7 +12,7 @@ use crate::time::{iso, now_ms};
 
 /// A drop of the hull since the last upload that is worth sending at once (0 to 1).
 const URGENT_HULL_DROP: f32 = 0.10;
-/// A downed player whose health climbs this much was revived.
+/// A downed player whose health climbs this much was revived. A dead one has a new body.
 const REVIVED_HEALTH: f32 = 0.10;
 /// Room for rounding in the two comparisons above.
 const ROUNDING: f32 = 1e-4;
@@ -25,7 +25,10 @@ enum LifeState {
         /// The lowest health seen since going down.
         lowest: Option<f32>,
     },
-    Dead,
+    Dead {
+        /// The lowest health seen since the death.
+        lowest: Option<f32>,
+    },
 }
 
 impl LifeState {
@@ -34,7 +37,7 @@ impl LifeState {
             LifeState::Unknown => "unknown",
             LifeState::Alive => "alive",
             LifeState::Downed { .. } => "downed",
-            LifeState::Dead => "dead",
+            LifeState::Dead { .. } => "dead",
         }
     }
 }
@@ -140,7 +143,7 @@ impl Tracker {
         self.follow_game_events(frame, &mut out);
         self.follow_ship(frame, &mut out);
         if self.in_game {
-            self.infer_state(frame);
+            self.infer_state(frame, &mut out);
         }
         self.follow_locomotion(frame);
         self.follow_place(frame, &mut out);
@@ -207,17 +210,22 @@ impl Tracker {
                     self.state = LifeState::Alive;
                     out.push(self.event("respawn", Value::Null));
                 }
+                // The game can report both at once, in either order.
+                GameEventType::ActorDowned if self.is_dead() => continue,
                 GameEventType::ActorDowned => {
                     self.state = LifeState::Downed { lowest: health(frame) };
                     let ship = ship.or_else(|| self.seat.as_ref().map(|s| s.ship.clone())).unwrap_or_default();
                     out.push(self.event("downed", ship.json()));
                 }
                 GameEventType::ActorDead => {
-                    self.state = LifeState::Dead;
+                    self.state = LifeState::Dead { lowest: health(frame) };
                     out.extend(self.leave_seat());
                     out.push(self.event("dead", ship.unwrap_or_default().json()));
                 }
                 GameEventType::ActorEnterSeat => {
+                    if self.is_dead() {
+                        out.push(self.back_to_life());
+                    }
                     let ship = ship.unwrap_or_default();
                     let mut fields = ship.json();
                     fields["seat"] = json!(actor(frame).map(|a| a.seat_name.as_str()).unwrap_or_default());
@@ -295,8 +303,9 @@ impl Tracker {
 
     /// The game only sends spawn, downed, dead and respawn as events, so an app that started after the player spawned
     /// never sees one. A player without such an event is alive, unless their health reads 0. A downed player is alive
-    /// again after a respawn, or once their health climbs (someone revived them).
-    fn infer_state(&mut self, frame: &TelemetryStreamResponse) {
+    /// again after a respawn, or once their health climbs (someone revived them). So is a dead one, because the game
+    /// doesn't always report the respawn: health reads 0 until the new body.
+    fn infer_state(&mut self, frame: &TelemetryStreamResponse, out: &mut Vec<Value>) {
         if frame.actor.is_none() {
             return;
         }
@@ -305,15 +314,33 @@ impl Tracker {
             (LifeState::Unknown, _) if health.is_none_or(|h| h > 0.0) => self.state = LifeState::Alive,
             (LifeState::Downed { lowest }, Some(health)) => {
                 let lowest = lowest.map_or(health, |l| l.min(health));
-                if health > 0.0 && health - lowest >= REVIVED_HEALTH - ROUNDING {
+                if has_climbed(lowest, health) {
                     self.state = LifeState::Alive;
                     self.urgent = true;
                 } else {
                     self.state = LifeState::Downed { lowest: Some(lowest) };
                 }
             }
+            (LifeState::Dead { lowest }, Some(health)) => {
+                let lowest = lowest.map_or(health, |l| l.min(health));
+                self.state = LifeState::Dead { lowest: Some(lowest) };
+                if has_climbed(lowest, health) {
+                    out.push(self.back_to_life());
+                }
+            }
             _ => {}
         }
+    }
+
+    fn is_dead(&self) -> bool {
+        matches!(self.state, LifeState::Dead { .. })
+    }
+
+    /// The player has a new body, but the game sent no respawn. The site gets one all the same.
+    fn back_to_life(&mut self) -> Value {
+        self.state = LifeState::Alive;
+        self.urgent = true;
+        self.event("respawn", Value::Null)
     }
 
     fn leave_seat(&mut self) -> Option<Value> {
@@ -364,6 +391,10 @@ impl Tracker {
         let contract = self.contract.current().and_then(|c| c.details.as_deref());
         Some(snapshot::build(frame, self.last_time, self.state.name(), contract, self.privacy))
     }
+}
+
+fn has_climbed(lowest: f32, health: f32) -> bool {
+    health > 0.0 && health - lowest >= REVIVED_HEALTH - ROUNDING
 }
 
 fn ship_in(frame: &TelemetryStreamResponse) -> Option<Ship> {
@@ -513,6 +544,57 @@ mod tests {
         revived.actor.as_mut().unwrap().vitals.as_mut().unwrap().health.as_mut().unwrap().current = 40.0;
         frames.push(revived);
         assert_eq!(state_after(&frames), "alive");
+    }
+
+    /// The flight, but the game never reports the respawn.
+    fn flight_without_respawn() -> Vec<TelemetryStreamResponse> {
+        let mut frames = flight();
+        frames[38].events = None;
+        frames
+    }
+
+    #[test]
+    fn a_new_body_ends_a_death_that_has_no_respawn_event() {
+        let frames = flight_without_respawn();
+        assert_eq!(state_after(&frames[..38]), "dead");
+        assert_eq!(state_after(&frames[..39]), "alive");
+        let respawns = |frames| {
+            let events = absorb_all(&mut Tracker::new(), frames);
+            events.iter().filter(|e| e["kind"] == "respawn").count()
+        };
+        assert_eq!((respawns(&frames), respawns(&flight())), (1, 1));
+    }
+
+    #[test]
+    fn a_dead_player_whose_health_has_not_dropped_yet_is_dead() {
+        let mut frames = flight_without_respawn();
+        for (i, health) in [(33, 100.0), (34, 100.0), (35, 0.0), (36, 4.0)] {
+            frames[i].actor.as_mut().unwrap().vitals.as_mut().unwrap().health.as_mut().unwrap().current = health;
+            assert_eq!(state_after(&frames[..=i]), "dead", "frame {i}");
+        }
+        assert_eq!(state_after(&frames), "alive");
+    }
+
+    #[test]
+    fn taking_a_seat_ends_a_death_too() {
+        let mut frames = flight_without_respawn();
+        frames.truncate(36);
+        let mut seated = frames[35].clone();
+        seated.header.as_mut().unwrap().sequence += 1;
+        seated.events = flight()[6].events.clone();
+        frames.push(seated);
+        let mut tracker = Tracker::new();
+        let kinds: Vec<Value> = absorb_all(&mut tracker, &frames).iter().map(|e| e["kind"].clone()).collect();
+        assert_eq!(kinds[kinds.len() - 3..], ["dead", "respawn", "enter_seat"]);
+        assert_eq!(tracker.state.name(), "alive");
+    }
+
+    #[test]
+    fn dead_wins_over_downed_in_the_same_frame() {
+        let mut frames = flight();
+        let downed = frames[31].events.clone().unwrap().events;
+        frames[33].events.as_mut().unwrap().events.extend(downed);
+        assert_eq!(state_after(&frames[..34]), "dead");
     }
 
     #[test]

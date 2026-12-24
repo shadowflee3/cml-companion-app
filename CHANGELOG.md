@@ -1,5 +1,10 @@
 # Changes
 
+## 0.5.3 (not released yet)
+
+- After a death, the status goes back to alive when you have a new body. Before, it could stay dead until you restarted
+  the app, because the game doesn't always report a respawn.
+
 ## 0.5.2 (December 24, 2026)
 
 The first version with public code. It fixes what a review of the code found.

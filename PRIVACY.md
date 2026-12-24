@@ -38,8 +38,8 @@ seconds. After a big change, such as a new seat or a death, it sends within a fe
 - Ship weapons and their state, weapon settings, decoys and noise.
 - Quantum drive state, time and distance left. This goes out with location off too. Your destination doesn't, but
   someone who knows the system could guess the route of a jump from its distance.
-- Alive, downed or dead. On foot, seated or in EVA. To see that someone was revived, the app looks at your health on
-  your PC, also with health off. The numbers aren't sent then.
+- Alive, downed or dead. On foot, seated or in EVA. To see that someone was revived or has a new body, the app looks
+  at your health on your PC, also with health off. The numbers aren't sent then.
 - Events: session start and end, spawn, downed, death, respawn, seat and ship changes, quantum start and end, and how
   long you sat in each ship.
 - Whether the game is loading or running, the game mode, and whether the pause menu is open.
