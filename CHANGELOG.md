@@ -33,4 +33,7 @@ Later reviews of the code led to these changes:
 - `cml-companion unpair` closes the tray app, which still held the token. `cml-companion run` and the tray app no longer
   run at the same time.
 - Hours in a ship also count when you start the app, or resume sharing, while you already sit in it.
+- Blueprint import reads each old game log once, at low priority, and beside the uploads. Before, it read all of them
+  again each time the game connected, at full speed, while the game was loading.
+- The threads that read telemetry and upload have a lower priority than the game.
 - `cml-companion status` shows each setting on its own line, and an unknown command is an error.

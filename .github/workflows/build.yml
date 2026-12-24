@@ -53,6 +53,8 @@ jobs:
           mkdir windows-tests
           cargo test --locked --no-run --target x86_64-pc-windows-gnu
           cp target/x86_64-pc-windows-gnu/debug/deps/cml_companion-*.exe windows-tests/tests.exe
+          cargo build --locked --example stand_in --target x86_64-pc-windows-gnu
+          cp target/x86_64-pc-windows-gnu/debug/examples/stand_in.exe windows-tests/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-tests
@@ -72,6 +74,9 @@ jobs:
       - name: Set up, use and remove the app
         shell: pwsh
         run: scripts/test-on-windows.ps1 -Dist cml-companion-windows
+      - name: Measure what the app costs
+        shell: pwsh
+        run: scripts/measure-on-windows.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

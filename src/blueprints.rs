@@ -1,11 +1,17 @@
 //! Blueprint import: finds blueprint names in Game.log and adds them to the member's list on CML.tools.
 //! Off until the member turns it on under My profile, "Items I can craft".
 
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use tokio::task::JoinHandle;
 
 use crate::config::{self, Config};
 use crate::gamelog::{self, Blueprint, Scanner, Tail};
+use crate::priority;
 use crate::site::Site;
+
+const READ_FAILED: &str = "Reading the game logs failed.";
 
 /// One full read of Game.log and the saved logs, started by the member. `folder` is where they are, if the member said so.
 /// `say` gets progress lines. Ok holds the closing message, Err the reason why nothing was sent.
@@ -43,7 +49,8 @@ pub async fn import(config: Config, folder: Option<&str>, say: &(dyn Fn(String) 
         let mut scanner = Scanner::new(catalog, any_language);
         logs.iter().flat_map(|log| scanner.scan_file(log)).collect::<Vec<_>>()
     })
-    .await?;
+    .await
+    .map_err(|_| READ_FAILED)?;
     if found.is_empty() {
         let mut message = "No \"Received Blueprint\" messages found. Blueprints you start with are not in the log; \
             add those by hand on My profile."
@@ -68,40 +75,84 @@ pub async fn import(config: Config, folder: Option<&str>, say: &(dyn Fn(String) 
     ))
 }
 
-/// Runs work that reads large files, without holding up the rest of the app.
-async fn in_background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
-    tokio::task::spawn_blocking(work).await.map_err(|_| "Reading the game logs failed.".to_owned())
+/// Runs work that reads large files, without holding up the rest of the app. The game may be loading at that moment, so
+/// this lets every other program go first.
+fn in_background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> JoinHandle<T> {
+    tokio::task::spawn_blocking(|| priority::while_idle(work))
 }
 
-/// The automatic import while the app runs: one full read of all logs, then only new Game.log lines.
+/// The automatic import while the app runs: one read of all logs, then only new Game.log lines.
 #[derive(Default)]
 pub struct BlueprintWatch {
     any_language: bool,
     folder: Option<PathBuf>,
-    /// Set after the first full read.
+    /// The saved logs that were read, with their size. There can be hundreds of megabytes of them, so each is read once.
+    read: HashSet<SavedLog>,
+    /// A read of the logs that is still going on. It can take a while when the PC is busy.
+    reading: Option<JoinHandle<FirstRead>>,
+    /// The game started a new log after `reading` began, so another read has to follow.
+    read_again: bool,
+    /// Set after the first read.
     following: Option<(Scanner, Tail)>,
     /// Found, but not accepted by the site yet. Kept for the next try.
     pending: Vec<Blueprint>,
     said_not_found: bool,
 }
 
+type SavedLog = (PathBuf, u64);
+
+struct FirstRead {
+    found: Vec<Blueprint>,
+    logs: Vec<SavedLog>,
+    scanner: Scanner,
+    tail: Tail,
+}
+
+fn saved_logs(folder: &Path) -> impl Iterator<Item = SavedLog> {
+    gamelog::saved_logs(folder).into_iter().filter_map(|log| {
+        let size = log.metadata().ok()?.len();
+        Some((log, size))
+    })
+}
+
 impl BlueprintWatch {
-    /// Looks for the logs, at the start and each time the game connects. The game has a new log then, so all of them are
-    /// read again. The site knows which blueprints the member already has.
+    /// Looks for the logs, at the start and each time the game connects. The game has a new Game.log then, and the one
+    /// before it is a saved log now.
     pub fn look_for_log(&mut self, config: &Config) {
         self.folder = gamelog::find_folder(config.game_folder.as_deref()).or(self.folder.take());
         self.any_language = config.any_language;
         self.start_over();
     }
 
-    /// The next read is a full one. While nothing may be imported, the game can start a new log, and what is in the old one
-    /// would be missed otherwise.
+    /// The next read looks for new saved logs too, and reads Game.log from the top. While nothing may be imported, the game
+    /// can start a new log, and what is in the old one would be missed otherwise.
     pub fn start_over(&mut self) {
         self.following = None;
+        self.read_again = true;
+    }
+
+    /// True while the logs are being read. Then `read` should be called again soon.
+    pub fn is_reading(&self) -> bool {
+        self.reading.is_some()
     }
 
     /// Reads what is new in the logs. Gives a line for the member when there is something to say.
     pub async fn read(&mut self, site: &Site) -> Option<String> {
+        if self.reading.as_ref().is_some_and(|reading| !reading.is_finished()) {
+            return None;
+        }
+        if let Some(reading) = self.reading.take() {
+            let Ok(first) = reading.await else {
+                return Some(format!("Blueprint import: {READ_FAILED}"));
+            };
+            self.pending.extend(first.found);
+            self.read.extend(first.logs);
+            self.following = (!self.read_again).then_some((first.scanner, first.tail));
+        }
+        if let Some((scanner, tail)) = &mut self.following {
+            self.pending.extend(scanner.scan(&tail.new_text()));
+            return None;
+        }
         let Some(folder) = self.folder.clone() else {
             let first_time = !std::mem::replace(&mut self.said_not_found, true);
             return first_time.then(|| {
@@ -109,29 +160,19 @@ impl BlueprintWatch {
                     .into()
             });
         };
-        if let Some((scanner, tail)) = &mut self.following {
-            self.pending.extend(scanner.scan(&tail.new_text()));
-            return None;
-        }
         let mut scanner = match site.blueprint_catalog().await {
             Ok(catalog) => Scanner::new(catalog?, self.any_language),
             Err(e) => return Some(format!("Blueprint import: {e}.")),
         };
-        let first_read = in_background(move || {
-            let mut found: Vec<Blueprint> =
-                gamelog::saved_logs(&folder).iter().flat_map(|log| scanner.scan_file(log)).collect();
+        let logs: Vec<SavedLog> = saved_logs(&folder).filter(|log| !self.read.contains(log)).collect();
+        self.read_again = false;
+        self.reading = Some(in_background(move || {
+            let mut found: Vec<Blueprint> = logs.iter().flat_map(|(log, _)| scanner.scan_file(log)).collect();
             let mut tail = Tail::new(gamelog::current_log(&folder));
             found.extend(scanner.scan(&tail.new_text()));
-            (found, scanner, tail)
-        });
-        match first_read.await {
-            Ok((found, scanner, tail)) => {
-                self.pending = found;
-                self.following = Some((scanner, tail));
-                None
-            }
-            Err(e) => Some(format!("Blueprint import: {e}")),
-        }
+            FirstRead { found, logs, scanner, tail }
+        }));
+        None
     }
 
     /// Sends the blueprints that were found. Gives a line for the member when there is something to say.
@@ -147,5 +188,55 @@ impl BlueprintWatch {
             }
             Err(e) => Some(format!("Blueprints not sent yet: {e}.")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::test_site::TestSite;
+
+    fn names(found: &[Blueprint]) -> Vec<&str> {
+        found.iter().map(|blueprint| blueprint.name.as_str()).collect()
+    }
+
+    async fn read_all(watch: &mut BlueprintWatch, site: &Site) {
+        while watch.following.is_none() {
+            assert_eq!(watch.read(site).await, None);
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_saved_log_is_read_once() {
+        let folder = crate::test_folder("saved-logs");
+        let write = |name: &str, item: &str| {
+            let line =
+                format!("<x> <SHUDEvent_OnNotification> Added notification \"Received Blueprint: {item}: \" [1]\n");
+            std::fs::write(folder.join(name), line).unwrap();
+        };
+        std::fs::create_dir(folder.join("logbackups")).unwrap();
+        write("logbackups/first.log", "Old Rifle");
+        write("Game.log", "New Rifle");
+        let answer = json!({ "import_blueprints": true, "names": [] }).to_string().into_bytes();
+        let site = Site::new(&Config {
+            site: TestSite::serve(std::time::Duration::ZERO, move |_| ("200 OK".into(), answer.clone())).await.address,
+            token: Some("t".into()),
+            ..Default::default()
+        });
+        let mut watch = BlueprintWatch { folder: Some(folder.clone()), ..Default::default() };
+        read_all(&mut watch, &site).await;
+        assert_eq!(names(&watch.pending), ["Old Rifle", "New Rifle"]);
+
+        // The game starts again: Game.log becomes a saved log, and there is a new one. Nothing was sent meanwhile.
+        std::fs::rename(folder.join("Game.log"), folder.join("logbackups/second.log")).unwrap();
+        write("Game.log", "Newest Rifle");
+        watch.start_over();
+        read_all(&mut watch, &site).await;
+        let expected = ["Old Rifle", "New Rifle", "New Rifle", "Newest Rifle"];
+        assert_eq!(names(&watch.pending), expected, "the first log is not read again, and nothing is forgotten");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

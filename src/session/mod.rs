@@ -43,6 +43,8 @@ const READ_SETTINGS_WHILE_CLOSED_EVERY: Duration = Duration::from_secs(20);
 /// Nothing is sent on settings that are older than this. So if the site can't tell what the member allows, sending stops.
 const SETTINGS_GOOD_FOR: Duration = Duration::from_secs(90);
 const READ_BLUEPRINTS_EVERY: Duration = Duration::from_secs(60);
+/// While all logs are being read, which goes on beside the loop.
+const LOOK_AT_LOG_READER_EVERY: Duration = Duration::from_secs(5);
 const READ_KILLS_EVERY: Duration = Duration::from_secs(15);
 /// How long to look for the game often. The tray usually starts before the game does.
 const LOOK_OFTEN_FOR: Duration = Duration::from_secs(120);
@@ -461,8 +463,11 @@ impl Session {
             return;
         }
         let read = self.blueprints.read(&self.site).await;
-        // Reading many logs can take a while, and the member can press Pause meanwhile.
+        // The member can press Pause meanwhile.
         let sent = if self.may_import_blueprints() { self.blueprints.send(&self.site).await } else { None };
+        if self.blueprints.is_reading() {
+            self.next_blueprints = Instant::now() + LOOK_AT_LOG_READER_EVERY;
+        }
         for line in [read, sent].into_iter().flatten() {
             self.say(line);
         }

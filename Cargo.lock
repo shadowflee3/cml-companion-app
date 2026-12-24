@@ -161,6 +161,7 @@ version = "0.5.2"
 dependencies = [
  "dirs",
  "ed25519-dalek",
+ "memchr",
  "prost",
  "prost-reflect",
  "reqwest",

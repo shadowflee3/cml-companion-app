@@ -25,6 +25,7 @@ mod gamelog;
 mod kills;
 mod mock;
 mod pairing;
+mod priority;
 mod privacy;
 mod session;
 mod settings;
@@ -62,7 +63,10 @@ fn main() -> ExitCode {
     #[cfg(windows)]
     let console = winconsole::attach();
 
-    let result = runtime().block_on(cli::run(&args));
+    let runtime = runtime();
+    let result = runtime.block_on(cli::run(&args));
+    // Don't wait for a read of the game logs that is still going on.
+    runtime.shutdown_background();
     if let Err(message) = &result {
         eprintln!("{message}");
     }
@@ -75,8 +79,14 @@ fn main() -> ExitCode {
     }
 }
 
+/// Two threads are plenty for one frame every 50 ms and an upload every few seconds. The default is one for each core.
 fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Runtime::new().expect("the system can start threads")
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .on_thread_start(priority::below_normal)
+        .enable_all()
+        .build()
+        .expect("the system can start threads")
 }
 
 /// A new, empty folder for one test.

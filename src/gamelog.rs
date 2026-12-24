@@ -13,11 +13,15 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use memchr::memmem::Finder;
+
 const LOG_NAME: &str = "Game.log";
 /// Longest item name that is taken seriously, in bytes.
 const MAX_NAME: usize = 120;
 /// Most text read in one go while following the log.
 const MAX_READ: u64 = 8 * 1024 * 1024;
+/// Every line about a notification has this.
+const NOTIFICATION: &str = "SHUDEvent_OnNotification";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blueprint {
@@ -50,8 +54,18 @@ impl Scanner {
         let Ok(file) = File::open(path) else {
             return Vec::new();
         };
-        let lines = BufReader::new(file).split(b'\n').map_while(Result::ok);
-        lines.flat_map(|line| self.scan(&String::from_utf8_lossy(&line))).collect()
+        let mut reader = BufReader::with_capacity(256 * 1024, file);
+        // Nearly every line is about something else. Those are skipped as raw bytes, which is a lot less work.
+        let notification = Finder::new(NOTIFICATION);
+        let mut found = Vec::new();
+        let mut line = Vec::new();
+        while reader.read_until(b'\n', &mut line).is_ok_and(|length| length > 0) {
+            if notification.find(&line).is_some() {
+                found.extend(self.scan(&String::from_utf8_lossy(&line)));
+            }
+            line.clear();
+        }
+        found
     }
 
     fn blueprint(&self, line: &str) -> Option<Blueprint> {
@@ -64,7 +78,7 @@ impl Scanner {
 
 /// Splits a notification line into its heading and the item name. None for any other line.
 fn parse_notification(line: &str) -> Option<(&str, &str)> {
-    if !line.contains("SHUDEvent_OnNotification") {
+    if !line.contains(NOTIFICATION) {
         return None;
     }
     let (_, text) = line.split_once("Added notification \"")?;
