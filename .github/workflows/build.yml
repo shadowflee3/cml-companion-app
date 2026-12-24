@@ -1,5 +1,6 @@
 # Checks the code, builds the Windows files, and tries them on Windows. The build prints the SHA-256 of the files, so
-# anyone can compare it with a download. Nothing is signed or published here, and no secrets are used.
+# anyone can compare it with a download. Nothing is signed or published here, and no secrets are used. Releases are
+# published by publish.yml, when a maintainer starts it.
 name: Build
 on:
   push:
@@ -48,6 +49,8 @@ jobs:
         with:
           name: cml-companion-windows
           path: dist/
+      - name: Check the next release, if one is prepared
+        run: scripts/check-release.sh --if-prepared
       - name: Build the tests for Windows
         run: |
           mkdir windows-tests
