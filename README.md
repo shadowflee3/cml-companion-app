@@ -73,6 +73,24 @@ before you tick the box.
   have the `.exe`: untick **Start with Windows**, choose **Unpair this PC** and then **Quit**, and delete the `.exe` and
   the folder `%APPDATA%\CML Companion`.
 
+## What it costs your PC
+
+Very little. These are measurements of 0.5.2 on one of GitHub's Windows machines, with a stand-in for the game that
+sends 20 full frames a second, as Star Citizen does. A gaming PC is faster than that machine.
+
+| | Processor | Memory | Sent |
+|---|---|---|---|
+| No game running | none that could be measured | 12 MB | a settings check every 20 to 60 seconds |
+| Playing, everything shared | 0.5% of one core | 14 MB | about 7 KB every 10 to 20 seconds |
+| Playing, sharing paused | 0.4% of one core | 13 MB | the settings check |
+
+- With blueprint import on, the app reads your old game logs once after it starts. That is the only time it uses the
+  disk much. It does so at the lowest priority, so the game goes first.
+- The threads that read and send data also have a lower priority than the game.
+- Turning on **Game Telemetry** makes Star Citizen itself do some work. This can't be measured without the game. To see
+  it on your PC, note your frame rate in the same place three times: with Game Telemetry off, with it on, and with it on
+  and this app running.
+
 ## Updates
 
 The app installs its own updates while it isn't connected to Star Citizen. An update must come from the site you paired
@@ -135,6 +153,7 @@ Start with these:
 | `src/update.rs`, `src/tray/updates.rs` | Check and install updates |
 | `src/address.rs` | Which addresses the app may talk to |
 | `src/secret.rs`, `src/config.rs` | What is saved on your PC |
+| `src/priority.rs` | Lets the game and other programs go first |
 | `src/tray/` | The tray icon, its menu and the two windows |
 
 To see what the app would send, without the game and without sending it:
@@ -148,7 +167,7 @@ blueprint import: for those, see `event` in `src/kills.rs` and `add_blueprints` 
 
 `scripts/check.sh` runs the formatting check, the lints, the tests and a check of the licence list. GitHub does the same
 after every change. It also sets the finished app up on Windows and uses it against a stand-in for cml.tools
-(`scripts/test-on-windows.ps1`).
+(`scripts/test-on-windows.ps1`), and measures what it costs (`scripts/measure-on-windows.ps1`).
 
 The tests use a stand-in for the game too. Star Citizen itself can't run there, so how the app works with the real game
 is only tested by hand.
