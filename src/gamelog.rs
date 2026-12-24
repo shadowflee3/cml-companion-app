@@ -1,116 +1,135 @@
-//! Reads "Received Blueprint" messages from Star Citizen's Game.log (and the logbackups folder) on
-//! this PC, for the member's opt-in blueprint import on CML.tools.
+//! Reads Star Citizen's Game.log, a plain text file that the game writes for the player, and the older logs in the
+//! `logbackups` folder. It only reads them. This file finds "Received Blueprint" messages for the blueprint import
+//! (see blueprints.rs); kills.rs finds death lines. No other text from the log is sent.
 //!
-//! Game.log is a plain text file the game writes for the player. This module only reads it; it never
-//! touches the game. Only blueprint names leave the PC: no other notification text is sent.
-//!
-//! The line looks like (English client):
+//! A blueprint line looks like this in the English client:
 //!   <...> [Notice] <SHUDEvent_OnNotification> Added notification "Received Blueprint: P4-AR Rifle: " [..]
-//! Other game languages translate the "Received Blueprint" part. With `any_language` on, a
-//! notification is counted only if its item name exactly matches a blueprint in the CML.tools catalog.
+//! Other game languages translate the "Received Blueprint" part. With "any language" on, such a line only counts if its
+//! item name exactly matches a blueprint in the CML.tools catalog.
 
 use std::collections::HashSet;
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+const LOG_NAME: &str = "Game.log";
+/// Longest item name that is taken seriously, in bytes.
+const MAX_NAME: usize = 120;
+/// Most text read in one go while following the log.
+const MAX_READ: u64 = 64 * 1024 * 1024;
+
 #[derive(Clone, Debug, PartialEq)]
-pub struct Found {
+pub struct Blueprint {
     pub name: String,
-    /// True when the line was the English "Received Blueprint" message.
-    pub en: bool,
+    /// The line was the English "Received Blueprint" message.
+    pub english: bool,
 }
 
-const MARK: &str = "Added notification \"";
+/// Finds blueprints in log text. Each one is reported once.
+pub struct Scanner {
+    /// Known blueprint names, in lower case.
+    catalog: HashSet<String>,
+    any_language: bool,
+    seen: HashSet<String>,
+}
 
-/// Splits a notification line into (heading, item name). None for any other kind of line.
-pub fn parse_line(line: &str) -> Option<(String, String)> {
+impl Scanner {
+    pub fn new(catalog: HashSet<String>, any_language: bool) -> Self {
+        Scanner { catalog, any_language, seen: HashSet::new() }
+    }
+
+    pub fn scan(&mut self, text: &str) -> Vec<Blueprint> {
+        let mut found: Vec<Blueprint> = text.lines().filter_map(|line| self.blueprint(line)).collect();
+        found.retain(|blueprint| self.seen.insert(blueprint.name.to_lowercase()));
+        found
+    }
+
+    fn blueprint(&self, line: &str) -> Option<Blueprint> {
+        let (heading, name) = parse_notification(line)?;
+        let english = is_english_heading(heading);
+        let known = self.any_language && !heading.is_empty() && self.catalog.contains(&name.to_lowercase());
+        (english || known).then(|| Blueprint { name: name.to_owned(), english })
+    }
+}
+
+/// Splits a notification line into its heading and the item name. None for any other line.
+fn parse_notification(line: &str) -> Option<(&str, &str)> {
     if !line.contains("SHUDEvent_OnNotification") {
         return None;
     }
-    let start = line.find(MARK)? + MARK.len();
-    let rest = &line[start..];
-    // The text ends at `" [` (a quote then the queue number); a name may itself hold quotes.
-    let end = rest.rfind("\" [").or_else(|| rest.find('"')).unwrap_or(rest.len());
-    let text = &rest[..end];
-    let (head, tail) = text.split_once(':')?;
-    let name = tail.split(": ").next().unwrap_or("").trim().trim_end_matches(':').trim();
-    if name.is_empty() || name.len() > 120 {
-        return None;
-    }
-    Some((head.trim().to_owned(), name.to_owned()))
+    let (_, text) = line.split_once("Added notification \"")?;
+    // The text ends at `" [`, a quote and then the queue number. The name itself may hold quotes.
+    let end = text.rfind("\" [").or_else(|| text.find('"')).unwrap_or(text.len());
+    let (heading, rest) = text[..end].split_once(':')?;
+    let name = rest.split(": ").next()?.trim().trim_end_matches(':').trim();
+    (!name.is_empty() && name.len() <= MAX_NAME).then_some((heading.trim(), name))
 }
 
-fn english_heading(head: &str) -> bool {
-    let h = head.to_ascii_lowercase();
-    h.contains("blueprint") && (h.contains("received") || h.contains("acquired") || h.contains("unlocked") || h.contains("learned"))
+fn is_english_heading(heading: &str) -> bool {
+    let heading = heading.to_ascii_lowercase();
+    heading.contains("blueprint")
+        && ["received", "acquired", "unlocked", "learned"].iter().any(|word| heading.contains(word))
 }
 
-/// A blueprint named on this line, if any. `catalog` holds lower-case catalog names.
-pub fn blueprint(line: &str, catalog: &HashSet<String>, any_language: bool) -> Option<Found> {
-    let (head, name) = parse_line(line)?;
-    if english_heading(&head) {
-        return Some(Found { name, en: true });
-    }
-    if any_language && !head.is_empty() && catalog.contains(&name.to_lowercase()) {
-        return Some(Found { name, en: false });
-    }
-    None
+/// The usual install folders, LIVE first.
+fn usual_folders() -> impl Iterator<Item = PathBuf> {
+    const DRIVES: [&str; 5] = ["C:", "D:", "E:", "F:", "G:"];
+    const FOLDERS: [&str; 4] = [
+        r"\Program Files\Roberts Space Industries\StarCitizen",
+        r"\Roberts Space Industries\StarCitizen",
+        r"\Games\Roberts Space Industries\StarCitizen",
+        r"\StarCitizen",
+    ];
+    const CHANNELS: [&str; 3] = ["LIVE", "HOTFIX", "PTU"];
+    DRIVES.into_iter().flat_map(|drive| {
+        FOLDERS.into_iter().flat_map(move |folder| {
+            CHANNELS.into_iter().map(move |channel| PathBuf::from(format!(r"{drive}{folder}\{channel}")))
+        })
+    })
 }
 
-/// Every blueprint in a chunk of log text, first sighting only.
-pub fn scan_text(text: &str, catalog: &HashSet<String>, any_language: bool, out: &mut Vec<Found>, seen: &mut HashSet<String>) {
-    for line in text.lines() {
-        if let Some(f) = blueprint(line, catalog, any_language) {
-            if seen.insert(f.name.to_lowercase()) {
-                out.push(f);
-            }
-        }
-    }
-}
-
-/// Usual install folders (LIVE first). The member can give their own with --folder.
-pub fn default_folders() -> Vec<PathBuf> {
-    let mut v = Vec::new();
-    for drive in ["C:", "D:", "E:", "F:", "G:"] {
-        for base in [
-            r"\Program Files\Roberts Space Industries\StarCitizen",
-            r"\Roberts Space Industries\StarCitizen",
-            r"\Games\Roberts Space Industries\StarCitizen",
-            r"\StarCitizen",
-        ] {
-            for ch in ["LIVE", "HOTFIX", "PTU"] {
-                v.push(PathBuf::from(format!("{drive}{base}\\{ch}")));
-            }
-        }
-    }
-    v
-}
-
-/// The folder that holds Game.log: the saved/given one, else the first usual one that has it.
+/// The folder that holds Game.log: the given one, or else the first usual one that has it.
 pub fn find_folder(given: Option<&str>) -> Option<PathBuf> {
-    if let Some(g) = given {
-        let p = PathBuf::from(g);
-        let p = if p.file_name().map(|n| n.eq_ignore_ascii_case("Game.log")).unwrap_or(false) { p.parent()?.to_path_buf() } else { p };
-        return p.join("Game.log").is_file().then_some(p);
-    }
-    default_folders().into_iter().find(|p| p.join("Game.log").is_file())
+    let has_log = |folder: &PathBuf| current_log(folder).is_file();
+    let Some(given) = given.map(Path::new) else {
+        return usual_folders().find(has_log);
+    };
+    let is_the_log = given.file_name().is_some_and(|name| name.eq_ignore_ascii_case(LOG_NAME));
+    let folder = if is_the_log { given.parent()? } else { given };
+    Some(folder.to_owned()).filter(has_log)
 }
 
-/// Game.log plus every saved log in logbackups, oldest first.
+/// The log of the running (or last) game session.
+pub fn current_log(folder: &Path) -> PathBuf {
+    folder.join(LOG_NAME)
+}
+
+/// The logs of earlier sessions, oldest first.
+pub fn saved_logs(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder.join("logbackups")) else {
+        return Vec::new();
+    };
+    let mut logs: Vec<PathBuf> = entries
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("log")))
+        .collect();
+    logs.sort_by_key(|path| path.metadata().and_then(|m| m.modified()).ok());
+    logs
+}
+
+/// The saved logs and then Game.log.
 pub fn all_logs(folder: &Path) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(folder.join("logbackups"))
-        .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().map(|x| x.eq_ignore_ascii_case("log")).unwrap_or(false)).collect())
-        .unwrap_or_default();
-    v.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
-    v.push(folder.join("Game.log"));
-    v
+    let mut logs = saved_logs(folder);
+    logs.push(current_log(folder));
+    logs
 }
 
-pub fn read_lossy(path: &Path) -> String {
-    std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+/// The text of a log. Empty when it can't be read.
+pub fn read(path: &Path) -> String {
+    std::fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default()
 }
 
-/// Follows Game.log while the member plays: returns only the text added since the last call.
+/// Follows a log while the game writes it.
 pub struct Tail {
     path: PathBuf,
     offset: u64,
@@ -120,26 +139,30 @@ impl Tail {
     pub fn new(path: PathBuf) -> Self {
         Tail { path, offset: 0 }
     }
+
     /// Leaves out everything written so far.
     pub fn skip_to_end(&mut self) {
-        self.offset = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
+        self.offset = self.path.metadata().map_or(0, |m| m.len());
     }
+
+    /// The whole lines that were added since the last call.
     pub fn new_text(&mut self) -> String {
-        let Ok(mut f) = std::fs::File::open(&self.path) else { return String::new() };
-        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-        // The game starts a fresh Game.log each launch: read it from the top again.
-        if len < self.offset {
+        self.read_new().unwrap_or_default()
+    }
+
+    fn read_new(&mut self) -> std::io::Result<String> {
+        let mut file = File::open(&self.path)?;
+        // The game starts a fresh Game.log at each launch: then read it from the top.
+        if file.metadata()?.len() < self.offset {
             self.offset = 0;
         }
-        if f.seek(SeekFrom::Start(self.offset)).is_err() {
-            return String::new();
-        }
-        let mut buf = Vec::new();
-        let _ = f.take(64 * 1024 * 1024).read_to_end(&mut buf);
-        // Keep a half-written last line for next time.
-        let cut = buf.iter().rposition(|&b| b == b'\n').map(|i| i + 1).unwrap_or(0);
-        self.offset += cut as u64;
-        String::from_utf8_lossy(&buf[..cut]).into_owned()
+        file.seek(SeekFrom::Start(self.offset))?;
+        let mut bytes = Vec::new();
+        file.take(MAX_READ).read_to_end(&mut bytes)?;
+        // A half-written last line waits for the next call.
+        let whole_lines = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        self.offset += whole_lines as u64;
+        Ok(String::from_utf8_lossy(&bytes[..whole_lines]).into_owned())
     }
 }
 
@@ -147,55 +170,81 @@ impl Tail {
 mod tests {
     use super::*;
 
-    fn cat(names: &[&str]) -> HashSet<String> {
-        names.iter().map(|s| s.to_lowercase()).collect()
+    fn found(text: &str, catalog: &[&str], any_language: bool) -> Vec<Blueprint> {
+        Scanner::new(catalog.iter().map(|&name| name.to_owned()).collect(), any_language).scan(text)
+    }
+
+    fn blueprint(name: &str, english: bool) -> Vec<Blueprint> {
+        vec![Blueprint { name: name.to_owned(), english }]
     }
 
     #[test]
     fn english_line() {
-        let l = r#"<2026-12-20T18:02:11.123Z> [Notice] <SHUDEvent_OnNotification> Added notification "Received Blueprint: P4-AR Rifle: " [12] to queue. New queue size: 1, MissionId: [00000000-0000-0000-0000-000000000000], ObjectiveId: [] [Team_CoreGameplayFeatures][Missions][Comms]"#;
-        assert_eq!(blueprint(l, &cat(&[]), false), Some(Found { name: "P4-AR Rifle".into(), en: true }));
+        let line = r#"<2026-12-20T18:02:11.123Z> [Notice] <SHUDEvent_OnNotification> Added notification "Received Blueprint: P4-AR Rifle: " [12] to queue. New queue size: 1, MissionId: [00000000-0000-0000-0000-000000000000], ObjectiveId: [] [Team_CoreGameplayFeatures][Missions][Comms]"#;
+        assert_eq!(found(line, &[], false), blueprint("P4-AR Rifle", true));
+        assert_eq!(found(&format!("{line}\n{line}"), &[], false).len(), 1, "each blueprint is reported once");
     }
 
     #[test]
-    fn quoted_name() {
-        let l = r#"<x> <SHUDEvent_OnNotification> Added notification "Received Blueprint: Lumin V "SecondWind" SMG: " [3]"#;
-        assert_eq!(blueprint(l, &cat(&[]), false), Some(Found { name: r#"Lumin V "SecondWind" SMG"#.into(), en: true }));
+    fn a_name_with_quotes() {
+        let line =
+            r#"<x> <SHUDEvent_OnNotification> Added notification "Received Blueprint: Lumin V "SecondWind" SMG: " [3]"#;
+        assert_eq!(found(line, &[], false), blueprint(r#"Lumin V "SecondWind" SMG"#, true));
     }
 
     #[test]
-    fn other_notifications_ignored() {
-        let l = r#"<x> <SHUDEvent_OnNotification> Added notification "Entered Monitored Space: " [1]"#;
-        assert_eq!(blueprint(l, &cat(&["entered monitored space"]), true), None);
-        let l2 = r#"<x> <SHUDEvent_OnNotification> Added notification "Mission Accepted: Deadbolt II Cannon: " [1]"#;
-        assert_eq!(blueprint(l2, &cat(&["deadbolt ii cannon"]), false), None);
+    fn other_notifications_are_ignored() {
+        let entered = r#"<x> <SHUDEvent_OnNotification> Added notification "Entered Monitored Space: " [1]"#;
+        assert!(found(entered, &["entered monitored space"], true).is_empty());
+        let mission =
+            r#"<x> <SHUDEvent_OnNotification> Added notification "Mission Accepted: Deadbolt II Cannon: " [1]"#;
+        assert!(found(mission, &["deadbolt ii cannon"], false).is_empty());
+        let chat = r#"<x> <Chat> "Received Blueprint: P4-AR Rifle: " [1]"#;
+        assert!(found(chat, &[], true).is_empty());
     }
 
     #[test]
-    fn other_language_needs_catalog_match() {
-        let l = r#"<x> <SHUDEvent_OnNotification> Added notification "Bauplan erhalten: Deadbolt II Cannon: " [1]"#;
-        assert_eq!(blueprint(l, &cat(&["deadbolt ii cannon"]), true), Some(Found { name: "Deadbolt II Cannon".into(), en: false }));
-        assert_eq!(blueprint(l, &cat(&["deadbolt ii cannon"]), false), None);
-        assert_eq!(blueprint(l, &cat(&[]), true), None);
+    fn another_language_needs_a_catalog_match() {
+        let line = r#"<x> <SHUDEvent_OnNotification> Added notification "Bauplan erhalten: Deadbolt II Cannon: " [1]"#;
+        assert_eq!(found(line, &["deadbolt ii cannon"], true), blueprint("Deadbolt II Cannon", false));
+        assert!(found(line, &["deadbolt ii cannon"], false).is_empty());
+        assert!(found(line, &[], true).is_empty());
     }
 
     #[test]
-    fn tail_reads_only_new_lines() {
-        let dir = std::env::temp_dir().join(format!("cmlc-tail-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("Game.log");
-        std::fs::write(&p, "a\nb\npart").unwrap();
-        let mut t = Tail::new(p.clone());
-        assert_eq!(t.new_text(), "a\nb\n");
-        std::fs::write(&p, "a\nb\npartial\nc\n").unwrap();
-        assert_eq!(t.new_text(), "partial\nc\n");
-        std::fs::write(&p, "new\n").unwrap();
-        assert_eq!(t.new_text(), "new\n");
-        std::fs::write(&p, "new\nwhile paused\n").unwrap();
-        t.skip_to_end();
-        assert_eq!(t.new_text(), "");
-        std::fs::write(&p, "new\nwhile paused\nafter\n").unwrap();
-        assert_eq!(t.new_text(), "after\n");
-        let _ = std::fs::remove_dir_all(&dir);
+    fn tail_gives_only_new_whole_lines() {
+        let folder = crate::test_folder("tail");
+        let path = folder.join("Game.log");
+        let write = |text: &str| std::fs::write(&path, text).unwrap();
+        let mut tail = Tail::new(path.clone());
+        assert_eq!(tail.new_text(), "", "no log yet");
+        write("a\nb\npart");
+        assert_eq!(tail.new_text(), "a\nb\n");
+        write("a\nb\npartial\nc\n");
+        assert_eq!(tail.new_text(), "partial\nc\n");
+        write("new\n");
+        assert_eq!(tail.new_text(), "new\n", "a fresh log is read from the top");
+        write("new\nwhile paused\n");
+        tail.skip_to_end();
+        assert_eq!(tail.new_text(), "");
+        write("new\nwhile paused\nafter\n");
+        assert_eq!(tail.new_text(), "after\n");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn finds_the_log_folder_and_the_saved_logs() {
+        let folder = crate::test_folder("logs");
+        let given = folder.to_str().unwrap();
+        assert_eq!(find_folder(Some(given)), None, "no Game.log in it");
+        std::fs::write(folder.join("Game.log"), "").unwrap();
+        assert_eq!(find_folder(Some(given)).as_ref(), Some(&folder));
+        assert_eq!(find_folder(folder.join("game.LOG").to_str()).as_ref(), Some(&folder), "the log itself was given");
+        std::fs::create_dir(folder.join("logbackups")).unwrap();
+        std::fs::write(folder.join("logbackups").join("old.log"), "").unwrap();
+        std::fs::write(folder.join("logbackups").join("notes.txt"), "").unwrap();
+        let names: Vec<_> = all_logs(&folder).iter().map(|p| p.file_name().unwrap().to_owned()).collect();
+        assert_eq!(names, ["old.log", "Game.log"]);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

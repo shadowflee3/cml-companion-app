@@ -1,11 +1,8 @@
 ; CML Companion setup. Installs for the signed-in Windows user only, in
 ; %LOCALAPPDATA%\Programs\CML Companion, so no admin rights are needed and the app can update itself there.
-; Build: scripts/build-windows.sh (it passes VERSION, EXE, ICON, ROOT and OUT).
+; scripts/build-windows.sh builds it. It passes VERSION, ICON, OUT, and FILES: the folder with the files to install.
 Unicode true
 !include "MUI2.nsh"
-!ifndef VERSION
-  !error "Pass -DVERSION=x.y.z"
-!endif
 !define APP "CML Companion"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\CMLCompanion"
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
@@ -16,10 +13,8 @@ InstallDir "$LOCALAPPDATA\Programs\CML Companion"
 InstallDirRegKey HKCU "${UNKEY}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-!ifdef ICON
-  !define MUI_ICON "${ICON}"
-  !define MUI_UNICON "${ICON}"
-!endif
+!define MUI_ICON "${ICON}"
+!define MUI_UNICON "${ICON}"
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "FileDescription" "${APP} setup"
@@ -49,17 +44,18 @@ FunctionEnd
 Section "Install"
   ; Close a running copy, wherever it was started from (the new app asks the old one to quit).
   InitPluginsDir
-  File "/oname=$PLUGINSDIR\cml-companion.exe" "${EXE}"
+  File "/oname=$PLUGINSDIR\cml-companion.exe" "${FILES}/cml-companion.exe"
   ExecWait '"$PLUGINSDIR\cml-companion.exe" quit'
   SetOutPath "$INSTDIR"
   Delete "$INSTDIR\cml-companion.exe.old"
   Delete "$INSTDIR\cml-companion.exe.new"
-  File "/oname=cml-companion.exe" "${EXE}"
+  File "/oname=cml-companion.exe" "${FILES}/cml-companion.exe"
   ; Licences of the app, of CIG's SDK and of the other packages inside the app.
-  File "/oname=LICENSE.txt" "${ROOT}/LICENSE"
-  File "${ROOT}/THIRD-PARTY-NOTICES.txt"
-  File "${ROOT}/licenses/STAR-CITIZEN-DEVELOPER-TERMS.txt"
-  File "${ROOT}/licenses/STAR-CITIZEN-SDK-NOTICE.txt"
+  File "/oname=LICENSE.txt" "${FILES}/LICENSE"
+  File "${FILES}/THIRD-PARTY-NOTICES.txt"
+  File "${FILES}/licenses/STAR-CITIZEN-DEVELOPER-TERMS.txt"
+  File "${FILES}/licenses/STAR-CITIZEN-SDK-NOTICE.txt"
+  File "${FILES}/licenses/MINGW-W64-RUNTIME.txt"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateDirectory "$SMPROGRAMS\CML Companion"
   CreateShortcut "$SMPROGRAMS\CML Companion\CML Companion.lnk" "$INSTDIR\cml-companion.exe"
@@ -87,6 +83,7 @@ Section "Uninstall"
   Delete "$INSTDIR\THIRD-PARTY-NOTICES.txt"
   Delete "$INSTDIR\STAR-CITIZEN-DEVELOPER-TERMS.txt"
   Delete "$INSTDIR\STAR-CITIZEN-SDK-NOTICE.txt"
+  Delete "$INSTDIR\MINGW-W64-RUNTIME.txt"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\CML Companion\CML Companion.lnk"

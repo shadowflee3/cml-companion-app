@@ -1,237 +1,292 @@
-//! Updates (0.5.0: "Update available"; 0.5.1: automatic updates and signatures).
-//! The app asks the CML.tools site it is set up for which version is newest. From 0.5.1 it installs a newer one by
-//! itself while Star Citizen isn't connected, unless the member turned off "Install updates automatically" in the
-//! tray menu (then it only tells, as in 0.5.0). Either way the new file comes only from that same site over https,
-//! must match the size and SHA-256 the site lists, is at most 40 MB, AND must carry an Ed25519 signature made with
-//! the CML signing key, whose private half is kept offline from the website. So a break-in
-//! on the website alone can't push a fake app. Then the running file is renamed to *.old, the new one takes its
-//! name, and it is started.
+//! Updates. The app asks the site it is paired with for the newest version. A newer one is only used when it
+//! - comes from that same site over https,
+//! - has the size and SHA-256 that the site lists, and
+//! - carries an Ed25519 signature made with the CML signing key.
+//!
+//! The private half of that key is kept away from the website, so someone who breaks into the website can't push a fake
+//! app. When updates are looked for and installed is in tray/updates.rs.
+
+use std::fmt::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use ed25519_dalek::{Signature, VerifyingKey};
+use reqwest::StatusCode;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
 
-pub const MAX_BYTES: u64 = 40 * 1024 * 1024;
+use crate::address;
 
+/// Largest app file that is accepted, in bytes.
+const MAX_BYTES: u64 = 40 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+/// The public half of the CML signing key. It can check signatures, not make them.
+const SIGNING_KEY: &str = "93a962bc585333261b8feddd05cfff56bf21ffe2986532082f59e9759452c129";
+
+/// What the site says about its newest version.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
-pub struct Latest {
+pub struct Release {
     pub version: String,
-    pub sha256: String,
-    pub size: u64,
+    sha256: String,
+    size: u64,
     #[serde(default)]
     pub notes: String,
-    /// Ed25519 signature (128 hex characters, from 0.5.1) of release_message(version, sha256). Empty means unsigned,
-    /// which 0.5.1+ refuses. Signing the version with the checksum means an old signed file can't pose as a new one.
+    /// The signature of `signed_text`, as 128 hex characters.
     #[serde(default)]
-    pub signature: String,
+    signature: String,
 }
 
-/// Public half of the CML Companion signing key. It is meant to be public: it can only check signatures, not make them.
-pub const SIGNING_KEY_HEX: &str = "93a962bc585333261b8feddd05cfff56bf21ffe2986532082f59e9759452c129";
+impl Release {
+    /// The text that the signature is for. It holds the version too, so an old signed file can't pose as a new one.
+    fn signed_text(&self) -> String {
+        format!("CML-Companion-Release\n{}\n{}", self.version, self.sha256.to_ascii_lowercase())
+    }
 
-fn unhex(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 { return None; }
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
+    fn check_signature(&self, key: &str) -> bool {
+        let verify = || {
+            let key = VerifyingKey::from_bytes(&from_hex(key)?).ok()?;
+            let signature = Signature::from_bytes(&from_hex(self.signature.trim())?);
+            key.verify_strict(self.signed_text().as_bytes(), &signature).ok()
+        };
+        verify().is_some()
+    }
+
+    /// Whether these bytes are the file that was signed.
+    fn check_file(&self, bytes: &[u8], key: &str) -> Result<(), String> {
+        if bytes.len() as u64 != self.size {
+            return Err("the download is not the size the site listed, so it was not used".into());
+        }
+        if !to_hex(&Sha256::digest(bytes)).eq_ignore_ascii_case(&self.sha256) {
+            return Err("the download does not match its checksum, so it was not used".into());
+        }
+        if !self.check_signature(key) {
+            return Err("the download is not signed with the CML key, so it was not used".into());
+        }
+        Ok(())
+    }
 }
 
-/// What the signing key signs for a release: the version and the file's SHA-256.
-pub fn release_message(version: &str, sha256_hex: &str) -> String {
-    format!("CML-Companion-Release\n{}\n{}", version.trim(), sha256_hex.trim().to_ascii_lowercase())
+fn from_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
+    let mut bytes = [0; N];
+    if text.len() != 2 * N || !text.is_ascii() {
+        return None;
+    }
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(bytes)
 }
 
-/// True when `sig_hex` is a valid signature of `bytes` by the key `key_hex`.
-pub fn signed_by(key_hex: &str, bytes: &[u8], sig_hex: &str) -> bool {
-    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
-    let (Some(k), Some(s)) = (unhex(key_hex), unhex(sig_hex.trim())) else { return false };
-    let (Ok(k), Ok(s)) = (<[u8; 32]>::try_from(k), <[u8; 64]>::try_from(s)) else { return false };
-    let Ok(vk) = VerifyingKey::from_bytes(&k) else { return false };
-    vk.verify(bytes, &Signature::from_bytes(&s)).is_ok()
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        // Writing to a String can't fail.
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
 }
 
-#[cfg(not(test))]
-fn trusted_key() -> &'static str { SIGNING_KEY_HEX }
-#[cfg(test)]
-fn trusted_key() -> &'static str { tests::TEST_KEY_HEX.as_str() }
-
-/// "1.2.3" -> (1, 2, 3). Anything else is None (and never counts as newer).
-pub fn parse(v: &str) -> Option<(u64, u64, u64)> {
-    let mut it = v.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u64>().ok());
-    let r = (it.next()??, it.next()??, it.next()??);
-    if it.next().is_some() { return None; }
-    Some(r)
+/// "1.2.3" as numbers. None for anything else, so an odd version never counts as newer.
+fn parse_version(version: &str) -> Option<[u32; 3]> {
+    let parts: Option<Vec<u32>> = version.split('.').map(|part| part.parse().ok()).collect();
+    parts?.try_into().ok()
 }
 
-pub fn is_newer(candidate: &str, current: &str) -> bool {
-    matches!((parse(candidate), parse(current)), (Some(a), Some(b)) if a > b)
+fn is_newer(candidate: &str, current: &str) -> bool {
+    matches!((parse_version(candidate), parse_version(current)), (Some(a), Some(b)) if a > b)
 }
 
-/// True when the address points at this PC itself.
-pub fn is_this_pc(u: &reqwest::Url) -> bool {
-    matches!(u.scheme(), "http" | "https") && u.username().is_empty() && matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+fn url(site: &str, rest: &str) -> Result<String, String> {
+    if !address::site_allowed(site) {
+        return Err("updates need an https site".into());
+    }
+    Ok(format!("{}/api/companion/{rest}", site.trim_end_matches('/')))
 }
 
-/// Only an https site, or a test site on this PC. The host is read from the parsed address, so
-/// "http://localhost.example.com" does not pass as local.
-pub fn site_ok(site: &str) -> bool {
-    reqwest::Url::parse(site).is_ok_and(|u| (u.scheme() == "https" && u.host_str().is_some() && u.username().is_empty()) || is_this_pc(&u))
+/// The newest version on the site, if it is newer than this app.
+pub async fn check(client: &reqwest::Client, site: &str) -> Result<Option<Release>, String> {
+    let answer = client.get(url(site, "latest")?).send().await.map_err(|e| format!("could not reach {site}: {e}"))?;
+    match answer.status() {
+        StatusCode::OK => {}
+        // The site has no version to offer.
+        StatusCode::NOT_FOUND => return Ok(None),
+        status => return Err(format!("the site answered {status}")),
+    }
+    let release: Release = answer.json().await.map_err(|e| format!("unexpected answer: {e}"))?;
+    Ok(is_newer(&release.version, crate::VERSION).then_some(release))
 }
 
-fn url(site: &str, path: &str) -> String {
-    format!("{}{}", site.trim_end_matches('/'), path)
+/// Downloads a version, checks it, and saves it next to `exe` as `<exe>.new`.
+pub async fn download(client: &reqwest::Client, site: &str, release: &Release, exe: &Path) -> Result<PathBuf, String> {
+    download_signed_by(SIGNING_KEY, client, site, release, exe).await
 }
 
-/// The newest version on the site, if it is newer than this app. Ok(None) when up to date or none is listed.
-pub async fn check(client: &reqwest::Client, site: &str) -> Result<Option<Latest>, String> {
-    if !site_ok(site) { return Err("updates need an https site".into()); }
-    let r = client.get(url(site, "/api/companion/latest")).send().await.map_err(|e| format!("could not reach {site}: {e}"))?;
-    if r.status().as_u16() == 404 { return Ok(None); }
-    if !r.status().is_success() { return Err(format!("the site answered {}", r.status())); }
-    let l: Latest = r.json().await.map_err(|e| format!("unexpected answer: {e}"))?;
-    let hex_ok = l.sha256.len() == 64 && l.sha256.chars().all(|c| c.is_ascii_hexdigit());
-    if !hex_ok || l.size == 0 || l.size > MAX_BYTES { return Err("the site's update listing is not valid".into()); }
-    Ok(is_newer(&l.version, crate::VERSION).then_some(l))
-}
-
-/// Downloads the listed version next to `exe` as `<exe>.new` and checks it. Returns the path of the new file.
-pub async fn download(client: &reqwest::Client, site: &str, l: &Latest, exe: &Path) -> Result<PathBuf, String> {
-    if !site_ok(site) { return Err("updates need an https site".into()); }
-    let u = url(site, &format!("/api/companion/download?version={}", l.version));
-    let mut r = client.get(u).timeout(std::time::Duration::from_secs(300)).send().await.map_err(|e| format!("download failed: {e}"))?;
-    if !r.status().is_success() { return Err(format!("download failed: the site answered {}", r.status())); }
-    if l.size > MAX_BYTES { return Err("download is too large".into()); }
-    // Read piece by piece and stop as soon as it is longer than the site listed.
+async fn download_signed_by(
+    key: &str,
+    client: &reqwest::Client,
+    site: &str,
+    release: &Release,
+    exe: &Path,
+) -> Result<PathBuf, String> {
+    let failed = |e: reqwest::Error| format!("download failed: {e}");
+    if release.size > MAX_BYTES {
+        return Err("the download is too large".into());
+    }
+    let url = url(site, &format!("download?version={}", release.version))?;
+    let mut answer = client.get(url).timeout(DOWNLOAD_TIMEOUT).send().await.map_err(failed)?;
+    if answer.status() != StatusCode::OK {
+        return Err(format!("download failed: the site answered {}", answer.status()));
+    }
     let mut bytes = Vec::new();
-    while let Some(c) = r.chunk().await.map_err(|e| format!("download failed: {e}"))? {
-        if bytes.len() as u64 + c.len() as u64 > l.size { return Err("the download is not the size the site listed, so it was not used".into()); }
-        bytes.extend_from_slice(&c);
+    // Stop reading once it is longer than the site listed. `check_file` then refuses it.
+    while bytes.len() as u64 <= release.size {
+        let Some(piece) = answer.chunk().await.map_err(failed)? else {
+            break;
+        };
+        bytes.extend_from_slice(&piece);
     }
-    if bytes.len() as u64 != l.size { return Err("the download is not the size the site listed, so it was not used".into()); }
-    let got = hex(&Sha256::digest(&bytes));
-    if !got.eq_ignore_ascii_case(&l.sha256) { return Err("the download does not match its checksum, so it was not used".into()); }
-    if !signed_by(trusted_key(), release_message(&l.version, &got).as_bytes(), &l.signature) {
-        return Err("the download is not signed with the CML key, so it was not used".into());
-    }
+    release.check_file(&bytes, key)?;
     let new = with_suffix(exe, "new");
     std::fs::write(&new, &bytes).map_err(|e| format!("could not save the update: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755));
-    }
     Ok(new)
 }
 
-/// Puts the downloaded file in place of `exe` (the running file is kept as `<exe>.old` until the next start).
+/// Puts the new file in the place of `exe`. Windows can't delete a program that runs, but it can rename it, so the
+/// running file becomes `<exe>.old`. The next start removes it.
 pub fn swap(exe: &Path, new: &Path) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("could not replace the app: {e}");
     let old = with_suffix(exe, "old");
+    // It is usually not there. If it can't be removed, the rename below says so.
     let _ = std::fs::remove_file(&old);
-    std::fs::rename(exe, &old).map_err(|e| format!("could not replace the app: {e}"))?;
-    if let Err(e) = std::fs::rename(new, exe) {
-        let _ = std::fs::rename(&old, exe); // put the old one back
-        return Err(format!("could not replace the app: {e}"));
+    std::fs::rename(exe, &old).map_err(failed)?;
+    std::fs::rename(new, exe).map_err(|e| {
+        // Put the old one back, so that there is always an app.
+        let _ = std::fs::rename(&old, exe);
+        failed(e)
+    })
+}
+
+/// Removes what an earlier update left next to the app.
+pub fn remove_leftovers() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    for suffix in ["old", "new"] {
+        // They are usually not there.
+        let _ = std::fs::remove_file(with_suffix(&exe, suffix));
     }
-    Ok(())
 }
 
-/// Removes a `<exe>.old` left by an earlier update (it can't be removed while it is still running).
-pub fn clean_old() {
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::fs::remove_file(with_suffix(&exe, "old"));
-        let _ = std::fs::remove_file(with_suffix(&exe, "new"));
-    }
-}
-
-pub fn with_suffix(exe: &Path, s: &str) -> PathBuf {
-    let mut n = exe.as_os_str().to_owned();
-    n.push(".");
-    n.push(s);
-    PathBuf::from(n)
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
+fn with_suffix(exe: &Path, suffix: &str) -> PathBuf {
+    let mut name = exe.as_os_str().to_owned();
+    name.push(".");
+    name.push(suffix);
+    name.into()
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
+mod tests {
     use ed25519_dalek::{Signer, SigningKey};
-    fn test_signer() -> SigningKey { SigningKey::from_bytes(&[7u8; 32]) }
-    pub static TEST_KEY_HEX: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| hex(test_signer().verifying_key().as_bytes()));
-    pub fn test_sign(b: &[u8]) -> String { hex(&test_signer().sign(b).to_bytes()) }
+
+    use super::*;
+    use crate::test_site::TestSite;
+
+    const APP: &[u8] = b"new app";
+
+    /// A key only for these tests.
+    fn test_key() -> SigningKey {
+        SigningKey::from_bytes(&[7; 32])
+    }
+
+    fn test_public_key() -> String {
+        to_hex(test_key().verifying_key().as_bytes())
+    }
+
+    fn release(version: &str) -> Release {
+        let mut release = Release {
+            version: version.into(),
+            sha256: to_hex(&Sha256::digest(APP)),
+            size: APP.len() as u64,
+            notes: String::new(),
+            signature: String::new(),
+        };
+        release.signature = to_hex(&test_key().sign(release.signed_text().as_bytes()).to_bytes());
+        release
+    }
 
     #[test]
-    fn signatures_are_checked() {
-        let good = test_sign(b"app");
-        assert!(signed_by(&TEST_KEY_HEX, b"app", &good));
-        assert!(!signed_by(&TEST_KEY_HEX, b"app2", &good));
-        assert!(!signed_by(&TEST_KEY_HEX, b"app", ""));
-        assert!(!signed_by(SIGNING_KEY_HEX, b"app", &good), "a signature from another key is refused");
-        let m = release_message("0.5.1", "AB");
-        assert_eq!(m, "CML-Companion-Release\n0.5.1\nab");
-        let s = test_sign(m.as_bytes());
-        assert!(!signed_by(&TEST_KEY_HEX, release_message("0.5.2", "ab").as_bytes(), &s), "a signature for one version doesn't fit another");
+    fn the_signature_covers_the_version_and_the_file() {
+        let key = test_public_key();
+        let good = release("9.0.0");
+        assert_eq!(good.check_file(APP, &key), Ok(()));
+        assert!(good.check_file(APP, SIGNING_KEY).unwrap_err().contains("not signed"), "another key");
+        assert!(good.check_file(b"new apx", &key).unwrap_err().contains("checksum"));
+        assert!(good.check_file(b"new app and more", &key).unwrap_err().contains("size"));
+        let renamed = Release { version: "9.0.1".into(), ..good.clone() };
+        assert!(renamed.check_file(APP, &key).unwrap_err().contains("not signed"), "an old file as a new version");
+        let unsigned = Release { signature: String::new(), ..good };
+        assert!(unsigned.check_file(APP, &key).unwrap_err().contains("not signed"));
     }
+
+    /// The text that the signing tool and the website use. All three must stay the same.
     #[test]
-    fn versions_compare() {
-        assert!(is_newer("0.5.1", "0.5.0"));
-        assert!(is_newer("1.0.0", "0.9.9"));
-        assert!(!is_newer("0.5.0", "0.5.0"));
-        assert!(!is_newer("0.4.9", "0.5.0"));
-        assert!(!is_newer("0.5", "0.4.0"));
-        assert!(!is_newer("0.6.0-beta", "0.5.0"));
-        assert!(!site_ok("http://cml.tools"));
-        assert!(site_ok("https://cml.tools"));
-        assert!(site_ok("http://127.0.0.1:3100"));
-        assert!(!site_ok("http://localhost.example.com"));
-        assert!(!site_ok("http://127.0.0.1.example.com"));
-        assert!(!site_ok("http://127.0.0.1@example.com"));
-        assert!(!site_ok("https://cml.tools@example.com"));
-        assert!(!site_ok("ftp://127.0.0.1") && !site_ok("cml.tools") && !site_ok(""));
+    fn the_signed_text() {
+        let release = Release { sha256: "AB".into(), ..release("0.5.1") };
+        assert_eq!(release.signed_text(), "CML-Companion-Release\n0.5.1\nab");
     }
-    /// A server that sends more than it listed is cut off, and a file with a bad signature is not saved.
-    #[tokio::test]
-    async fn downloads_are_checked() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        async fn serve(body: &'static [u8]) -> String {
-            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let site = format!("http://{}", l.local_addr().unwrap());
-            tokio::spawn(async move {
-                let (mut s, _) = l.accept().await.unwrap();
-                let _ = s.read(&mut [0u8; 4096]).await;
-                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n").await;
-                let _ = s.write_all(body).await;
-            });
-            site
+
+    #[test]
+    fn versions_compare_as_numbers() {
+        for (newer, older) in [("0.5.1", "0.5.0"), ("1.0.0", "0.9.9"), ("0.10.0", "0.9.0")] {
+            assert!(is_newer(newer, older), "{newer} {older}");
+            assert!(!is_newer(older, newer), "{older} {newer}");
         }
-        let d = std::env::temp_dir().join(format!("cmlc-dl-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let exe = d.join("app");
-        let c = reqwest::Client::new();
-        let sha = hex(&Sha256::digest(b"new app"));
-        let good = Latest { version: "9.0.0".into(), sha256: sha.clone(), size: 7, notes: String::new(), signature: test_sign(release_message("9.0.0", &sha).as_bytes()) };
-        let e = download(&c, &serve(b"new app and much more").await, &good, &exe).await.unwrap_err();
-        assert!(e.contains("size"), "{e}");
-        let e = download(&c, &serve(b"new apx").await, &good, &exe).await.unwrap_err();
-        assert!(e.contains("checksum"), "{e}");
-        let newer = Latest { version: "9.0.1".into(), ..good.clone() };
-        let e = download(&c, &serve(b"new app").await, &newer, &exe).await.unwrap_err();
-        assert!(e.contains("not signed"), "{e}");
-        assert!(!with_suffix(&exe, "new").exists());
-        let p = download(&c, &serve(b"new app").await, &good, &exe).await.unwrap();
-        assert_eq!(std::fs::read(p).unwrap(), b"new app");
-        let _ = std::fs::remove_dir_all(&d);
+        for odd in ["0.5.0", "0.6", "0.6.0-beta", "0.6.0.1", "v0.6.0", ""] {
+            assert!(!is_newer(odd, "0.5.0"), "{odd}");
+        }
     }
+
     #[test]
-    fn swap_keeps_the_old_file_and_puts_the_new_one_in_place() {
-        let d = std::env::temp_dir().join(format!("cmlc-upd-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let exe = d.join("cml-companion.exe");
-        std::fs::write(&exe, b"old").unwrap();
+    fn hex_must_have_the_right_length() {
+        assert_eq!(from_hex("00ff"), Some([0, 255]));
+        for bad in ["00f", "00ff00", "00fg", "é00"] {
+            assert_eq!(from_hex::<2>(bad), None, "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_good_download_is_saved() {
+        let folder = crate::test_folder("download");
+        let exe = folder.join("app.exe");
+        let client = crate::site::http_client();
+        let key = test_public_key();
+        let release = release("9.0.0");
+        for bad in [&b"new apx"[..], b"new app and much more", b""] {
+            let site = TestSite::with_file(bad).await;
+            download_signed_by(&key, &client, &site.address, &release, &exe).await.unwrap_err();
+        }
+        let site = TestSite::with_file(APP).await;
+        download(&client, &site.address, &release, &exe).await.unwrap_err();
+        assert!(!with_suffix(&exe, "new").exists());
+
+        let new = download_signed_by(&key, &client, &site.address, &release, &exe).await.unwrap();
+        assert_eq!(std::fs::read(new).unwrap(), APP);
+        assert_eq!(site.requests().last().unwrap().path, "/api/companion/download?version=9.0.0");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn swap_keeps_the_old_file() {
+        let folder = crate::test_folder("swap");
+        let exe = folder.join("app.exe");
         let new = with_suffix(&exe, "new");
-        std::fs::write(&new, b"new").unwrap();
+        std::fs::write(&exe, "old").unwrap();
+        std::fs::write(&new, "new").unwrap();
         swap(&exe, &new).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         assert_eq!(std::fs::read(with_suffix(&exe, "old")).unwrap(), b"old");
-        let _ = std::fs::remove_dir_all(&d);
+        // Nothing to put in place: the app stays.
+        swap(&exe, &new).unwrap_err();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

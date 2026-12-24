@@ -1,5 +1,5 @@
-# Tests the app and builds the Windows files from this source. The last step prints their SHA-256, so anyone can compare
-# it with a download. Nothing is signed or published here, and no secrets are used.
+# Checks the code, builds the Windows files, and tries them on Windows. The build prints the SHA-256 of the files, so
+# anyone can compare it with a download. Nothing is signed or published here, and no secrets are used.
 name: Build
 on:
   push:
@@ -9,22 +9,67 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+
 jobs:
-  build:
+  check:
+    name: Check the code
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler nsis gcc-mingw-w64-x86-64
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler gcc-mingw-w64-x86-64
+      - name: Formatting, lints, tests and licences
+        run: scripts/check.sh
+      - name: Known security problems in the packages
+        run: |
+          cargo install cargo-audit --locked --version 0.23.0
+          cargo audit --deny warnings
+
+  build:
+    name: Build for Windows
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler gcc-mingw-w64-x86-64 nsis
       - name: Tool versions
-        run: rustc --version && dpkg-query -W protobuf-compiler nsis gcc-mingw-w64-x86-64 mingw-w64-x86-64-dev binutils-mingw-w64-x86-64
-      - name: Test
-        run: cargo test --locked
-      - name: Build for Windows and print SHA-256
+        run: |
+          rustc --version
+          dpkg-query -W protobuf-compiler nsis gcc-mingw-w64-x86-64 mingw-w64-x86-64-dev binutils-mingw-w64-x86-64
+      - name: Build and print the SHA-256
         run: scripts/build-windows.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cml-companion-windows
           path: dist/
+      - name: Build the tests for Windows
+        run: |
+          mkdir windows-tests
+          cargo test --locked --no-run --target x86_64-pc-windows-gnu
+          cp target/x86_64-pc-windows-gnu/debug/deps/cml_companion-*.exe windows-tests/tests.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-tests
+          path: windows-tests/
+
+  windows:
+    name: Try it on Windows
+    needs: build
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Run the tests on Windows
+        run: windows-tests\tests.exe
+      - name: Set up, use and remove the app
+        shell: pwsh
+        run: scripts/test-on-windows.ps1 -Dist cml-companion-windows
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screenshots
+          path: screenshots/
