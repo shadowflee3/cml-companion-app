@@ -15,7 +15,7 @@ $Log = Join-Path $Folder 'stand-in.txt'
 $App = (Resolve-Path $App).Path
 $Cores = [Environment]::ProcessorCount
 
-function Get-Uploads { @(Get-Content $Log | Where-Object { $_ -like 'Uploads:*' }).Count }
+function Get-Uploads { @(Get-Content $Log -ErrorAction SilentlyContinue | Where-Object { $_ -like 'Uploads:*' }).Count }
 
 # Starts the tray app in a certain state.
 function Start-App([string] $token = 'on', [bool] $paused = $false, [string] $logs = $null) {
@@ -57,6 +57,7 @@ function Stop-App { Start-Process $App 'quit' -Wait }
 
 Remove-Item $Folder -Recurse -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $Folder | Out-Null
+Add-Type -AssemblyName System.Security
 $busyWork = @()
 $server = $null
 $results = try {
