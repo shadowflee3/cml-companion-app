@@ -98,15 +98,19 @@ fn usual_folders() -> impl Iterator<Item = PathBuf> {
     })
 }
 
-/// The folder that holds Game.log: the given one, or else the usual one that the game wrote to last.
-pub fn find_folder(given: Option<&str>) -> Option<PathBuf> {
-    let has_log = |folder: &PathBuf| current_log(folder).is_file();
-    let Some(given) = given.map(Path::new) else {
-        return usual_folders().filter(has_log).max_by_key(|folder| written_at(&current_log(folder)));
-    };
+/// The folder that holds Game.log. Of the usual ones and the saved one, this is the one that the game wrote to last.
+pub fn find_folder(saved: Option<&str>) -> Option<PathBuf> {
+    let saved = saved.and_then(folder_with_log);
+    let usual = usual_folders().filter(|folder| current_log(folder).is_file());
+    usual.chain(saved).max_by_key(|folder| written_at(&current_log(folder)))
+}
+
+/// The given folder, or the folder of the given log. None when there is no Game.log in it.
+pub fn folder_with_log(given: &str) -> Option<PathBuf> {
+    let given = Path::new(given);
     let is_the_log = given.file_name().is_some_and(|name| name.eq_ignore_ascii_case(LOG_NAME));
     let folder = if is_the_log { given.parent()? } else { given };
-    Some(folder.to_owned()).filter(has_log)
+    current_log(folder).is_file().then(|| folder.to_owned())
 }
 
 fn written_at(path: &Path) -> Option<SystemTime> {
@@ -249,10 +253,14 @@ mod tests {
     fn finds_the_log_folder_and_the_saved_logs() {
         let folder = crate::test_folder("logs");
         let given = folder.to_str().unwrap();
-        assert_eq!(find_folder(Some(given)), None, "no Game.log in it");
+        assert_eq!(folder_with_log(given), None, "no Game.log in it");
         std::fs::write(folder.join("Game.log"), "").unwrap();
         assert_eq!(find_folder(Some(given)).as_ref(), Some(&folder));
-        assert_eq!(find_folder(folder.join("game.LOG").to_str()).as_ref(), Some(&folder), "the log itself was given");
+        assert_eq!(
+            folder_with_log(folder.join("game.LOG").to_str().unwrap()).as_ref(),
+            Some(&folder),
+            "the log itself was given"
+        );
         std::fs::create_dir(folder.join("logbackups")).unwrap();
         std::fs::write(folder.join("logbackups").join("old.log"), "").unwrap();
         std::fs::write(folder.join("logbackups").join("notes.txt"), "").unwrap();

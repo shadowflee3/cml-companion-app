@@ -7,9 +7,9 @@ use crate::config::{self, Config};
 use crate::gamelog::{self, Blueprint, Scanner, Tail};
 use crate::site::Site;
 
-/// One full read of Game.log and the saved logs, started by the member. `say` gets progress lines.
-/// Ok holds the closing message, Err the reason why nothing was sent.
-pub async fn import(mut config: Config, say: &(dyn Fn(String) + Sync)) -> Result<String, String> {
+/// One full read of Game.log and the saved logs, started by the member. `folder` is where they are, if the member said so.
+/// `say` gets progress lines. Ok holds the closing message, Err the reason why nothing was sent.
+pub async fn import(config: Config, folder: Option<&str>, say: &(dyn Fn(String) + Sync)) -> Result<String, String> {
     let site = Site::new(&config);
     let Some(catalog) = site.blueprint_catalog().await.map_err(|e| format!("Could not check your settings: {e}."))?
     else {
@@ -17,22 +17,27 @@ pub async fn import(mut config: Config, say: &(dyn Fn(String) + Sync)) -> Result
             tick \"Let CML Companion add blueprints from my game log\" and press Save. Then try again."
             .into());
     };
-    let Some(folder) = gamelog::find_folder(config.game_folder.as_deref()) else {
+    let found = match folder {
+        Some(folder) => gamelog::folder_with_log(folder),
+        None => gamelog::find_folder(config.game_folder.as_deref()),
+    };
+    let Some(logs_folder) = found else {
         return Err("Could not find Game.log. Run this again with the folder that holds it, for example:\n  \
             cml-companion blueprints --folder \"C:\\Program Files\\Roberts Space Industries\\StarCitizen\\LIVE\""
             .into());
     };
-    config.game_folder = Some(folder.display().to_string());
     let remembered = config::update(|c| {
-        c.game_folder.clone_from(&config.game_folder);
         c.any_language = config.any_language;
+        if folder.is_some() {
+            c.game_folder = Some(logs_folder.display().to_string());
+        }
     });
     if let Err(e) = remembered {
-        say(format!("The folder could not be saved for next time: {e}"));
+        say(format!("Your choices could not be saved for next time: {e}"));
     }
 
-    let logs = gamelog::all_logs(&folder);
-    say(format!("Reading {} log file(s) in {}", logs.len(), folder.display()));
+    let logs = gamelog::all_logs(&logs_folder);
+    say(format!("Reading {} log file(s) in {}", logs.len(), logs_folder.display()));
     let any_language = config.any_language;
     let found = in_background(move || {
         let mut scanner = Scanner::new(catalog, any_language);
@@ -81,12 +86,18 @@ pub struct BlueprintWatch {
 }
 
 impl BlueprintWatch {
-    /// Looks for the logs, at the start and each time the game connects. See `KillWatch::look_for_log`.
+    /// Looks for the logs, at the start and each time the game connects. The game has a new log then, so all of them are
+    /// read again. The site knows which blueprints the member already has.
     pub fn look_for_log(&mut self, config: &Config) {
-        let folder = gamelog::find_folder(config.game_folder.as_deref());
-        if folder.is_some() && (folder != self.folder || config.any_language != self.any_language) {
-            *self = BlueprintWatch { any_language: config.any_language, folder, ..Default::default() };
-        }
+        self.folder = gamelog::find_folder(config.game_folder.as_deref()).or(self.folder.take());
+        self.any_language = config.any_language;
+        self.start_over();
+    }
+
+    /// The next read is a full one. While nothing may be imported, the game can start a new log, and what is in the old one
+    /// would be missed otherwise.
+    pub fn start_over(&mut self) {
+        self.following = None;
     }
 
     /// Reads what is new in the logs. Gives a line for the member when there is something to say.

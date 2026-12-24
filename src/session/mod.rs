@@ -26,8 +26,8 @@ pub const GAME_ADDRESS: &str = "127.0.0.1:2942";
 const MAX_QUEUE: usize = 2000;
 /// Most events in one upload. The site takes up to 500.
 const MAX_EVENTS_PER_UPLOAD: usize = 200;
-/// If the site fails this many times in a row on the same events, they are dropped, so that they don't block the rest.
-const MAX_FAILURES: u32 = 10;
+/// If the site fails on the same events for this long, they are dropped, so that they don't block the rest.
+const GIVE_UP_AFTER: Duration = Duration::from_secs(10 * 60);
 /// Most frames kept while an upload is under way.
 const MAX_WAITING_FRAMES: usize = 2000;
 /// After an important change (seat, ship, downed, death...) an upload follows about this soon. A seat and its ship name
@@ -63,6 +63,8 @@ pub enum Note {
     Game(GameLink),
     /// The member's settings were read, or could not be read this time.
     Settings(Result<Settings, SiteError>),
+    /// They could not be read for so long that nothing is sent any more.
+    SettingsTooOld,
     /// The site accepted an upload.
     Sent,
 }
@@ -219,8 +221,8 @@ struct Session {
     was_paused: bool,
     /// `Control::pauses` when this was last looked at.
     pauses_seen: usize,
-    /// Uploads in a row that the site could not handle.
-    failures: u32,
+    /// Since when the site fails on every upload.
+    failing_since: Option<Instant>,
     last_upload: Instant,
     next_upload: Instant,
     next_settings: Instant,
@@ -243,7 +245,7 @@ impl Session {
             out,
             settings: None,
             settings_read: now,
-            failures: 0,
+            failing_since: None,
             tracker: Tracker::new(),
             queue: Vec::new(),
             blueprints: BlueprintWatch::default(),
@@ -305,7 +307,8 @@ impl Session {
         };
         if self.may_queue() {
             self.enqueue(events);
-            if self.tracker.wants_early_upload() {
+            // On old settings nothing goes out, so there is no hurry then.
+            if self.may_send() && self.tracker.wants_early_upload() {
                 self.next_upload = early_upload(Instant::now(), self.last_upload, self.next_upload);
             }
         }
@@ -342,35 +345,37 @@ impl Session {
         if self.may_queue() && !self.may_send() {
             self.read_settings().await;
         }
-        self.upload().await;
-        if self.queue.len() > MAX_EVENTS_PER_UPLOAD {
+        if self.upload().await && !self.queue.is_empty() {
             self.next_upload = Instant::now() + MIN_UPLOAD_GAP;
         }
     }
 
-    /// Uploads if that is allowed now.
-    async fn upload(&mut self) {
+    /// Uploads if that is allowed now. True when the site took it.
+    async fn upload(&mut self) -> bool {
         if !self.may_send() {
-            return;
+            return false;
         }
         self.last_upload = Instant::now();
         self.tracker.mark_uploaded();
         let count = self.queue.len().min(MAX_EVENTS_PER_UPLOAD);
         let Some(body) = self.upload_body(count) else {
-            return;
+            return false;
         };
+        let mut taken = false;
         let answer = match self.site.send_telemetry(&body).await {
             Ok((status, answer)) => {
-                self.failures = if is_passing_trouble(status) { self.failures + 1 } else { 0 };
-                if self.failures == 0 || self.failures >= MAX_FAILURES {
+                let trouble = is_passing_trouble(status, &answer);
+                let since = trouble.then(|| self.failing_since.unwrap_or_else(Instant::now));
+                self.failing_since = since.filter(|since| since.elapsed() < GIVE_UP_AFTER);
+                if self.failing_since.is_none() {
                     // The site has seen these events. Whatever it answered, they are not offered again.
                     self.queue.drain(..count);
-                    self.failures = 0;
                 }
                 if refused_by_settings(status, &answer) {
                     // Sharing was switched off, or the op is over: read the settings now, not in a minute.
                     self.next_settings = Instant::now();
                 } else if status == StatusCode::OK {
+                    taken = true;
                     self.out(Note::Sent);
                 }
                 describe_answer(status, &answer)
@@ -382,6 +387,7 @@ impl Session {
             self.say(answer.clone());
             self.last_answer = answer;
         }
+        taken
     }
 
     /// The first `count` events and the current status. None when there is nothing to send, or when the game hasn't said
@@ -406,8 +412,9 @@ impl Session {
             // Any other trouble: the settings that were read last count for a little longer (SETTINGS_GOOD_FOR).
             Err(SiteError::Other(_)) => {}
         }
+        let too_old = self.settings.is_some() && self.settings_read.elapsed() >= SETTINGS_GOOD_FOR;
         let summary = match &self.settings {
-            Some(_) if self.settings_read.elapsed() >= SETTINGS_GOOD_FOR => {
+            Some(_) if too_old => {
                 "Could not read your CML.tools settings for a while. Nothing is sent until that works again."
             }
             Some(settings) => settings.summary(),
@@ -420,6 +427,9 @@ impl Session {
         let open = self.settings.as_ref().is_some_and(Settings::may_send);
         self.next_settings = Instant::now() + if open { READ_SETTINGS_EVERY } else { READ_SETTINGS_WHILE_CLOSED_EVERY };
         self.out(Note::Settings(result));
+        if too_old {
+            self.out(Note::SettingsTooOld);
+        }
     }
 
     fn apply(&mut self, new: Settings) {
@@ -447,6 +457,7 @@ impl Session {
     async fn read_blueprints(&mut self) {
         self.next_blueprints = Instant::now() + READ_BLUEPRINTS_EVERY;
         if !self.may_import_blueprints() {
+            self.blueprints.start_over();
             return;
         }
         let read = self.blueprints.read(&self.site).await;
@@ -524,13 +535,18 @@ fn drop_locations(queue: &mut Vec<Value>) {
 }
 
 /// The site is restarting or busy. The same events can be sent again: each has an id, so the site stores it once.
-fn is_passing_trouble(status: StatusCode) -> bool {
-    status == StatusCode::TOO_MANY_REQUESTS || (status.is_server_error() && status != StatusCode::SERVICE_UNAVAILABLE)
+fn is_passing_trouble(status: StatusCode, answer: &Value) -> bool {
+    status == StatusCode::TOO_MANY_REQUESTS || (status.is_server_error() && !uploads_are_off(answer))
+}
+
+fn uploads_are_off(answer: &Value) -> bool {
+    answer["error"] == "uploads_disabled"
 }
 
 /// The site refused because of the member's settings, or because no op is live.
 fn refused_by_settings(status: StatusCode, answer: &Value) -> bool {
-    matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE)
+    matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+        || uploads_are_off(answer)
         || answer["reason"] == "no_live_op"
 }
 
@@ -544,13 +560,13 @@ fn describe_answer(status: StatusCode, answer: &Value) -> String {
             let snapshot = if answer["snapshot"] == true { " and a snapshot" } else { "" };
             format!("Uploaded {} event(s){snapshot}.", answer["stored"].as_u64().unwrap_or(0))
         }
-        StatusCode::SERVICE_UNAVAILABLE => {
+        _ if uploads_are_off(answer) => {
             "Uploads are switched off on the CML.tools server. It refused the last upload.".into()
         }
         StatusCode::UNAUTHORIZED => {
             format!("The site refused the upload: {}.", SiteError::NotPaired)
         }
-        _ if is_passing_trouble(status) => format!("CML.tools has a problem ({status}); will retry."),
+        _ if is_passing_trouble(status, answer) => format!("CML.tools has a problem ({status}); will retry."),
         _ => match answer["message"].as_str() {
             Some(reason) => format!("CML.tools refused the upload: {reason}"),
             None => format!("CML.tools refused the upload ({status})."),
@@ -595,6 +611,12 @@ mod tests {
         assert!(refused_by_settings(StatusCode::OK, &no_op));
         assert!(refused_by_settings(StatusCode::FORBIDDEN, &Value::Null));
         assert!(!refused_by_settings(StatusCode::OK, &json!({ "stored": 3 })));
+        // A 503 can come from the site's own switch, or from a site that is just restarting.
+        let (off, busy) = (json!({ "error": "uploads_disabled" }), Value::Null);
+        assert!(refused_by_settings(StatusCode::SERVICE_UNAVAILABLE, &off));
+        assert!(!is_passing_trouble(StatusCode::SERVICE_UNAVAILABLE, &off));
+        assert!(!refused_by_settings(StatusCode::SERVICE_UNAVAILABLE, &busy));
+        assert!(is_passing_trouble(StatusCode::SERVICE_UNAVAILABLE, &busy));
         assert!(!refused_by_settings(StatusCode::CONFLICT, &Value::Null));
         assert_eq!(
             describe_answer(StatusCode::OK, &json!({ "stored": 3, "snapshot": true })),

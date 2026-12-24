@@ -92,10 +92,12 @@ async fn pair(args: &[String]) -> Result<(), String> {
 }
 
 fn unpair() -> Result<(), String> {
-    // The tray app holds the token in memory.
+    // A running copy holds the token in memory.
     #[cfg(windows)]
     if !crate::tray::quit_running_copy() {
-        return Err("The tray app is running and did not close. Quit it from its menu first.".into());
+        return Err(
+            "CML Companion is still running. Quit it from the tray menu, or stop  cml-companion run  first.".into()
+        );
     }
     config::forget_member().map_err(|e| format!("Could not save: {e}"))?;
     println!("This PC's token and saved passphrase are deleted.");
@@ -135,15 +137,12 @@ async fn status() -> Result<(), String> {
 
 async fn import_blueprints(args: &[String]) -> Result<(), String> {
     let mut config = paired_config()?;
-    if let Some(folder) = value_of(args, "--folder") {
-        config.game_folder = Some(folder.to_owned());
-    }
     if has(args, "--any-language") {
         config.any_language = true;
     } else if has(args, "--english-only") {
         config.any_language = false;
     }
-    let result = blueprints::import(config, &|line| println!("{line}")).await?;
+    let result = blueprints::import(config, value_of(args, "--folder"), &|line| println!("{line}")).await?;
     println!("{result}");
     Ok(())
 }
@@ -180,6 +179,11 @@ async fn run_session(args: &[String]) -> Result<(), String> {
     if config.paused {
         return Err("Sharing is paused on this PC. Choose Resume sharing in the tray menu first.".into());
     }
+    // One copy at a time: this one could not know about Pause or Unpair in the tray menu.
+    #[cfg(windows)]
+    let Some(_only_copy) = crate::tray::OnlyCopy::claim() else {
+        return Err("CML Companion is running already. Quit it from the tray menu first.".into());
+    };
     let control = Arc::new(Control::new(false));
     let stop = control.clone();
     tokio::spawn(async move {

@@ -18,7 +18,7 @@ pub struct Config {
     pub token: Option<String>,
     /// The member's Star Citizen handle on the site. Only shown by the `status` command.
     pub sc_handle: Option<String>,
-    /// The folder that holds Game.log, once it was found or given with `--folder`.
+    /// A folder with Game.log that the member gave with `--folder`, besides the usual ones.
     #[serde(default)]
     pub game_folder: Option<String>,
     /// Blueprint import also counts notifications in other languages than English.
@@ -37,9 +37,11 @@ pub fn path() -> PathBuf {
     base.join("CML Companion").join("config.json")
 }
 
-/// Reads the settings. A file that can't be read gives the defaults: not paired, so nothing is sent.
+/// Reads the settings. If the file is there but can't be read just now, the answer is the careful one: not paired, paused,
+/// and no automatic updates.
 pub fn load() -> Config {
-    read(&path()).unwrap_or_else(|_| usable(Config::default()))
+    let careful = || Config { paused: true, auto_update: Some(false), ..Default::default() };
+    read(&path()).unwrap_or_else(|_| usable(careful()))
 }
 
 /// The settings in this file, or the defaults when there is no file or it is damaged.

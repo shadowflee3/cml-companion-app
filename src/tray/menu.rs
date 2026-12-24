@@ -177,7 +177,7 @@ fn import_blueprints() {
         return;
     }
     runtime.spawn(async {
-        let result = blueprints::import(config::load(), &|_| {}).await;
+        let result = blueprints::import(config::load(), None, &|_| {}).await;
         let mut shared = shared();
         shared.importing = false;
         shared.balloon = Some(("Blueprint import".into(), shorten(&result.unwrap_or_else(|e| e), 250)));

@@ -18,7 +18,7 @@ mod win32;
 
 use std::cell::RefCell;
 use std::process::ExitCode;
-use std::ptr::null;
+use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -139,6 +139,8 @@ pub fn main() -> ExitCode {
                 AllowSetForegroundWindow(ASFW_ANY);
                 PostMessageW(window, WM_SHOW, 0, 0);
             }
+        } else {
+            win32::tell(null_mut(), "CML Companion is running in a Command Prompt. Stop it there first (Ctrl+C).");
         }
         return ExitCode::SUCCESS;
     };
@@ -169,11 +171,11 @@ pub fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Held while the app runs, so that only one copy runs at a time.
-struct OnlyCopy(HANDLE);
+/// Held while the tray app or the `run` command runs, so that only one of them runs at a time.
+pub struct OnlyCopy(HANDLE);
 
 impl OnlyCopy {
-    fn claim() -> Option<Self> {
+    pub fn claim() -> Option<Self> {
         let first_try = Self::try_claim();
         if first_try.is_some() || !updates::started_by_update() {
             return first_try;
@@ -215,10 +217,10 @@ fn running_copy() -> Option<HWND> {
 }
 
 /// `cml-companion quit`: asks a running copy to close, and waits until its process has ended, so that its file can be
-/// replaced. True when none runs any more.
+/// replaced. True when none runs any more. The `run` command has no window, so it can't be asked.
 pub fn quit_running_copy() -> bool {
     let Some(window) = running_copy() else {
-        return true;
+        return OnlyCopy::try_claim().is_some();
     };
     // SAFETY: `id` lives through the call that writes it. The handle is closed once, after its last use. The message has
     // no pointers.
@@ -416,6 +418,7 @@ fn take_note(note: Note) {
             }
             shared.settings_error = Some(error);
         }
+        Note::SettingsTooOld => shared.settings = None,
         Note::Sent => shared.last_sent = Some(local_time()),
     }
 }

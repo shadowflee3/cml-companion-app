@@ -51,6 +51,10 @@ async fn nothing_is_sent_on_old_settings() {
     let mut session = session(&site, &Arc::default());
     let too_old = Instant::now().checked_sub(SETTINGS_GOOD_FOR).unwrap();
     session.settings_read = too_old;
+    session.on_arrival(Arrival { frame: None, pauses: 0 });
+    assert!(session.tracker.wants_early_upload());
+    assert!(session.next_upload > Instant::now() + EARLY_DELAY, "the site is not asked again and again");
+    session.on_arrival(Arrival { frame: Some(in_flight()), pauses: 0 });
     session.on_upload_time().await;
     assert!(site.uploads().is_empty());
     session.finish().await;
@@ -69,6 +73,7 @@ async fn events_wait_while_the_site_has_a_problem() {
     session.enqueue(numbered_events(450));
     session.on_upload_time().await;
     assert_eq!(session.queue.len(), 450);
+    assert!(session.next_upload > Instant::now() + MIN_UPLOAD_GAP, "no hurry while the site has a problem");
 
     trouble_over.store(true, Ordering::SeqCst);
     for left in [250, 50, 0] {
@@ -83,10 +88,10 @@ async fn events_that_the_site_can_never_handle_are_dropped() {
     let site = site_in_trouble("500 Internal Server Error", &Arc::default()).await;
     let mut session = session(&site, &Arc::default());
     session.enqueue(numbered_events(1));
-    for _ in 1..MAX_FAILURES {
-        session.upload().await;
-        assert_eq!(session.queue.len(), 1);
-    }
+    session.upload().await;
+    session.upload().await;
+    assert_eq!(session.queue.len(), 1);
+    session.failing_since = Instant::now().checked_sub(GIVE_UP_AFTER);
     session.upload().await;
     assert!(session.queue.is_empty());
 }

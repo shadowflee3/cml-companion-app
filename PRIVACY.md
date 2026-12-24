@@ -44,7 +44,7 @@ seconds. After a big change, such as a new seat or a death, it sends within a fe
   long you sat in each ship.
 - Whether the game is loading or running, the game mode, and whether the pause menu is open.
 - **Only if "Game Telemetry Debug Info" is on in the game:** your frame rate and frame times, video memory use, ping,
-  packet loss, data rates, and the game server's performance.
+  packet loss, data rates, the in-game clock, and the game server's performance.
 
 ## Only if you also tick location
 
@@ -85,6 +85,7 @@ In `%APPDATA%\CML Companion`:
 | File | What is in it |
 |---|---|
 | `config.json` | Site address, this PC's token, your handle, the game folder and your choices. The token isn't encrypted. It can read your sharing settings and send data as you, but it can't sign in to your account |
+| `config.lock`, `config.new` | An empty file, and a copy of `config.json` that is only there while it is being saved |
 | `passphrase.bin` | The game's telemetry passphrase, encrypted by Windows for your account |
 | `kill-lines-unread.txt` | Up to 50 death lines the app couldn't read. Never sent |
 

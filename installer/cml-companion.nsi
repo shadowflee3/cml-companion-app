@@ -96,6 +96,8 @@ Section "Uninstall"
   ; Settings, pairing and the saved passphrase are in %APPDATA%\CML Companion. A silent uninstall keeps them.
   MessageBox MB_YESNO|MB_ICONQUESTION "Also delete this PC's pairing, the saved game passphrase and your settings?$\r$\n$\r$\nChoose No if you plan to install CML Companion again." /SD IDNO IDNO keep
     Delete "$APPDATA\CML Companion\config.json"
+    Delete "$APPDATA\CML Companion\config.lock"
+    Delete "$APPDATA\CML Companion\config.new"
     Delete "$APPDATA\CML Companion\passphrase.bin"
     Delete "$APPDATA\CML Companion\kill-lines-unread.txt"
     RMDir "$APPDATA\CML Companion"

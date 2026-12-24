@@ -12,7 +12,7 @@ pub enum ShareMode {
     Always,
     /// Only while an op is live.
     DuringOps,
-    /// Something this version doesn't know. Nothing is sent.
+    /// Something this version doesn't know. No telemetry is sent.
     #[default]
     Unknown,
 }
@@ -74,16 +74,18 @@ impl Settings {
     /// One line that tells the member what is being sent.
     pub fn summary(&self) -> &'static str {
         if !self.uploads_enabled {
-            return "Uploads are switched off on the CML.tools server. Nothing is sent until an admin turns them on.";
+            return "Uploads are switched off on the CML.tools server. No telemetry is sent until an admin turns them on.";
         }
         if !self.sharing {
-            return "Sharing is off on your CML.tools profile. Nothing is sent.";
+            return "Sharing is off on your CML.tools profile. No telemetry is sent.";
         }
         match (self.share_mode, &self.live_op) {
             (ShareMode::Always, _) => "Sharing whenever you are in game.",
             (ShareMode::DuringOps, Some(_)) => "Sharing during live ops only. An op is live now.",
-            (ShareMode::DuringOps, None) => "Sharing during live ops only. No op is live, so nothing is sent.",
-            (ShareMode::Unknown, _) => "CML.tools sent a sharing setting this version doesn't know. Nothing is sent.",
+            (ShareMode::DuringOps, None) => "Sharing during live ops only. No op is live, so no telemetry is sent.",
+            (ShareMode::Unknown, _) => {
+                "CML.tools sent a sharing setting this version doesn't know. No telemetry is sent."
+            }
         }
     }
 }
@@ -133,7 +135,7 @@ mod tests {
                     v["live_op"] = op.clone();
                     v["sharing"] = json!(sharing);
                 });
-                assert_eq!(s.may_send(), !s.summary().to_lowercase().contains("nothing is sent"), "{s:?}");
+                assert_eq!(s.may_send(), !s.summary().to_lowercase().contains("no telemetry is sent"), "{s:?}");
             }
         }
     }

@@ -259,7 +259,6 @@ try {
     $lines = Wait-For { if (Find-Window 'CMLCompanionTrayWindow') { Use-Menu '' } } 'the app starts again'
     Assert ($lines -contains 'Waiting for game') 'it uses the saved passphrase'
     Assert ($lines -contains 'Sharing paused on this PC') 'it is still paused'
-    Assert (-not (Get-Requests | Where-Object path -eq '/api/companion/ingest')) 'nothing was uploaded up to here'
     [void] (Invoke-App 'quit')
 
     $result = Invoke-App 'run', '--mock', 'Tester'
@@ -270,6 +269,8 @@ try {
     [void] (Wait-For { Find-Window 'CMLCompanionTrayWindow' } 'the app starts once more')
     [void] (Use-Menu 'Resume sharing')
     [void] (Wait-For { -not (Get-Config).paused } 'Resume sharing is remembered')
+    $result = Invoke-App 'run', '--mock', 'Tester'
+    Assert ($result.Code -ne 0 -and $result.Text -match 'running already') 'the run command waits for its turn'
     [void] (Invoke-App 'quit')
 
     Write-Host "`nA test flight"

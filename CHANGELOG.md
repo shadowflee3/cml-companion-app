@@ -24,10 +24,13 @@ Later reviews of the code led to these changes:
 - A pause also counts when it is over before a slow upload ends. `cml-companion run` respects the pause too.
 - When you turn the kill feed off, deaths that were waiting to be sent are dropped.
 - The app keeps working when the game restarts. Before, it could ignore the new game until you restarted the app too.
-- Nothing is lost during a slow upload or while the site restarts, and a long queue is sent in parts.
+- Events are kept during a slow upload and while the site restarts, and a long queue is sent in parts.
 - An automatic update checks again, after its download, that the app isn't connected to the game.
 - `Game.log` is looked for each time the game connects, not only when the app starts. With several copies of the game,
   the app follows the one played last.
-- A crash can't damage the settings file any more.
-- `cml-companion unpair` closes the tray app, which still held the token.
+- A crash can't damage the settings file any more. If the file can't be read for a moment, the app acts as if sharing is
+  paused and automatic updates are off.
+- `cml-companion unpair` closes the tray app, which still held the token. `cml-companion run` and the tray app no longer
+  run at the same time.
+- Hours in a ship also count when you start the app, or resume sharing, while you already sit in it.
 - `cml-companion status` shows each setting on its own line, and an unknown command is an error.

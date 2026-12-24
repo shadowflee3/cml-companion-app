@@ -70,7 +70,8 @@ before you tick the box.
 - **On the site:** **My profile** on cml.tools can turn sharing off, remove a PC, and delete all your telemetry. The app
   notices a change within about a minute. If it can't read your settings for 90 seconds, it stops sending until it can.
 - **Remove the app:** use Windows **Settings > Apps**. The uninstaller asks if your settings should go too. If you only
-  have the `.exe`, quit the app and delete the file.
+  have the `.exe`: untick **Start with Windows**, choose **Unpair this PC** and then **Quit**, and delete the `.exe` and
+  the folder `%APPDATA%\CML Companion`.
 
 ## Updates
 

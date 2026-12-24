@@ -52,7 +52,7 @@ tokio = { version = "1", features = ["net", "io-util"] }
 
 [features]
 default = ["mock"]
-# Lets `cml-companion run --mock` replay CIG's sample frames without the game, for testing.
+# Lets `cml-companion run --mock` play a made-up flight (src/mock.rs) without the game, for testing.
 mock = ["dep:sc-telemetry-mock"]
 
 [lints.rust]

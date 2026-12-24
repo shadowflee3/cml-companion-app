@@ -1,7 +1,9 @@
 //! Turns the game's telemetry frames into events ("sat down in a Cutlass", "went down") and the current status.
 
 use sc_telemetry_client::ContractLatch;
-use sc_telemetry_proto::v1::{game_event::GameEventType, GameState, QuantumTravelState, TelemetryStreamResponse};
+use sc_telemetry_proto::v1::{
+    game_event::GameEventType, ActorLocomotionState, GameState, QuantumTravelState, TelemetryStreamResponse,
+};
 use serde_json::{json, Value};
 
 use crate::privacy::Privacy;
@@ -144,6 +146,9 @@ impl Tracker {
         self.follow_place(frame, &mut out);
         self.follow_quantum(frame, &mut out);
         self.contract.absorb(frame);
+        if self.latest.is_none() {
+            self.notice_seat(frame);
+        }
         self.latest = Some(frame.clone());
         out
     }
@@ -241,6 +246,15 @@ impl Tracker {
             }
         }
         self.last_ship = ship;
+    }
+
+    /// For the first frame. The app can start, or be resumed, while the member already sits in a ship. The game sends no
+    /// event for that, so their seat time counts from now.
+    fn notice_seat(&mut self, frame: &TelemetryStreamResponse) {
+        let seated = actor(frame).is_some_and(|a| a.locomotion() == ActorLocomotionState::Seated);
+        if let Some(ship) = ship_in(frame).filter(|_| seated && self.in_game && self.seat.is_none()) {
+            self.seat = Some(Seat { ship, since: self.last_time });
+        }
     }
 
     /// Notices a change between on foot, EVA and seated. The first reading is not a change.
@@ -358,7 +372,7 @@ fn ship_in(frame: &TelemetryStreamResponse) -> Option<Ship> {
 
 #[cfg(test)]
 mod tests {
-    use sc_telemetry_proto::v1::{ActorCrewRole, ActorLocomotionState};
+    use sc_telemetry_proto::v1::ActorCrewRole;
 
     use super::*;
 
@@ -565,6 +579,23 @@ mod tests {
         assert_eq!(tracker.snapshot(), None, "the last status is not sent again");
         assert!(tracker.wants_early_upload());
         assert!(tracker.game_closed().is_empty());
+    }
+
+    #[test]
+    fn a_seat_from_before_the_start_counts_from_the_start() {
+        let frames = flight();
+        let mut tracker = Tracker::new();
+        absorb_all(&mut tracker, &frames[10..21]);
+        let last = tracker.finish();
+        assert_eq!(
+            (&last[0]["ship_class"], &last[0]["seconds"]),
+            (&ship_in(&frames[10]).unwrap().class.into(), &json!(5))
+        );
+
+        // On foot there is no seat to count.
+        let mut tracker = Tracker::new();
+        absorb_all(&mut tracker, &frames[4..6]);
+        assert!(tracker.finish().is_empty());
     }
 
     #[test]
