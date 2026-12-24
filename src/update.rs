@@ -234,6 +234,22 @@ mod tests {
         assert_eq!(release.signed_text(), "CML-Companion-Release\n0.5.1\nab");
     }
 
+    /// The published signature of version 0.5.1. It shows that `SIGNING_KEY` is the key that releases are signed with.
+    #[test]
+    fn a_real_release_is_accepted() {
+        let release = Release {
+            version: "0.5.1".into(),
+            sha256: "e730164f5d246a780fade61e7812477816923ebe4d11be8c71be4779c39623ee".into(),
+            size: 0,
+            notes: String::new(),
+            signature: "57eb9a7c69f815a7bed758234b152dc6b3601b41832a0f50a507fe7b52ffa381\
+                eff21ba54dd47bb829a5e77367ceae83f19af581e1df2bd9c9298db82ce16d08"
+                .into(),
+        };
+        assert!(release.check_signature(SIGNING_KEY));
+        assert!(!Release { version: "0.5.2".into(), ..release }.check_signature(SIGNING_KEY));
+    }
+
     #[test]
     fn versions_compare_as_numbers() {
         for (newer, older) in [("0.5.1", "0.5.0"), ("1.0.0", "0.9.9"), ("0.10.0", "0.9.0")] {
