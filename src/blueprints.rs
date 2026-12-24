@@ -150,7 +150,7 @@ impl BlueprintWatch {
             self.following = (!self.read_again).then_some((first.scanner, first.tail));
         }
         if let Some((scanner, tail)) = &mut self.following {
-            self.pending.extend(scanner.scan(&tail.new_text()));
+            self.pending.extend(scanner.scan_new(tail));
             return None;
         }
         let Some(folder) = self.folder.clone() else {
@@ -169,7 +169,7 @@ impl BlueprintWatch {
         self.reading = Some(in_background(move || {
             let mut found: Vec<Blueprint> = logs.iter().flat_map(|(log, _)| scanner.scan_file(log)).collect();
             let mut tail = Tail::new(gamelog::current_log(&folder));
-            found.extend(scanner.scan(&tail.new_text()));
+            found.extend(scanner.scan_new(&mut tail));
             FirstRead { found, logs, scanner, tail }
         }));
         None

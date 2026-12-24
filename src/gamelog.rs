@@ -18,8 +18,8 @@ use memchr::memmem::Finder;
 const LOG_NAME: &str = "Game.log";
 /// Longest item name that is taken seriously, in bytes.
 const MAX_NAME: usize = 120;
-/// Most text read in one go while following the log.
-const MAX_READ: u64 = 8 * 1024 * 1024;
+/// Most text read in one go while following the log. This also limits the memory it takes.
+const MAX_READ: u64 = 1024 * 1024;
 /// Every line about a notification has this.
 const NOTIFICATION: &str = "SHUDEvent_OnNotification";
 
@@ -66,6 +66,18 @@ impl Scanner {
             line.clear();
         }
         found
+    }
+
+    /// Scans everything that was added to a log that the game is writing.
+    pub fn scan_new(&mut self, tail: &mut Tail) -> Vec<Blueprint> {
+        let mut found = Vec::new();
+        loop {
+            let text = tail.new_text();
+            if text.is_empty() {
+                return found;
+            }
+            found.extend(self.scan(&text));
+        }
     }
 
     fn blueprint(&self, line: &str) -> Option<Blueprint> {
@@ -176,7 +188,7 @@ impl Tail {
         self.offset = self.path.metadata().map_or(0, |m| m.len());
     }
 
-    /// The whole lines that were added since the last call.
+    /// The whole lines that were added since the last call, `MAX_READ` bytes at most. Empty when there are no more.
     pub fn new_text(&mut self) -> String {
         self.read_new().unwrap_or_default()
     }
