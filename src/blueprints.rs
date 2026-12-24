@@ -33,11 +33,12 @@ pub async fn import(mut config: Config, say: &(dyn Fn(String) + Sync)) -> Result
 
     let logs = gamelog::all_logs(&folder);
     say(format!("Reading {} log file(s) in {}", logs.len(), folder.display()));
-    let mut scanner = Scanner::new(catalog, config.any_language);
-    let mut found = Vec::new();
-    for log in &logs {
-        found.extend(scanner.scan(&gamelog::read(log)));
-    }
+    let any_language = config.any_language;
+    let found = in_background(move || {
+        let mut scanner = Scanner::new(catalog, any_language);
+        logs.iter().flat_map(|log| scanner.scan_file(log)).collect::<Vec<_>>()
+    })
+    .await?;
     if found.is_empty() {
         let mut message = "No \"Received Blueprint\" messages found. Blueprints you start with are not in the log; \
             add those by hand on My profile."
@@ -50,6 +51,9 @@ pub async fn import(mut config: Config, say: &(dyn Fn(String) + Sync)) -> Result
     for blueprint in &found {
         say(format!("  {}", blueprint.name));
     }
+    if config::load().token != config.token {
+        return Err("Not sent: this PC was unpaired meanwhile.".into());
+    }
     let added = site.add_blueprints(&found).await.map_err(|e| format!("Not sent: {e}."))?;
     Ok(format!(
         "Found {} blueprint(s): {} added to CML.tools, {} already on your list.",
@@ -59,10 +63,16 @@ pub async fn import(mut config: Config, say: &(dyn Fn(String) + Sync)) -> Result
     ))
 }
 
-/// The automatic import while the app runs: one full read of the saved logs, then only new Game.log lines.
+/// Runs work that reads large files, without holding up the rest of the app.
+async fn in_background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tokio::task::spawn_blocking(work).await.map_err(|_| "Reading the game logs failed.".to_owned())
+}
+
+/// The automatic import while the app runs: one full read of all logs, then only new Game.log lines.
+#[derive(Default)]
 pub struct BlueprintWatch {
-    folder: Option<PathBuf>,
     any_language: bool,
+    folder: Option<PathBuf>,
     /// Set after the first full read.
     following: Option<(Scanner, Tail)>,
     /// Found, but not accepted by the site yet. Kept for the next try.
@@ -71,27 +81,17 @@ pub struct BlueprintWatch {
 }
 
 impl BlueprintWatch {
-    pub fn new(config: &Config) -> Self {
-        BlueprintWatch {
-            folder: gamelog::find_folder(config.game_folder.as_deref()),
-            any_language: config.any_language,
-            following: None,
-            pending: Vec::new(),
-            said_not_found: false,
+    /// Looks for the logs, at the start and each time the game connects. See `KillWatch::look_for_log`.
+    pub fn look_for_log(&mut self, config: &Config) {
+        let folder = gamelog::find_folder(config.game_folder.as_deref());
+        if folder.is_some() && (folder != self.folder || config.any_language != self.any_language) {
+            *self = BlueprintWatch { any_language: config.any_language, folder, ..Default::default() };
         }
     }
 
-    /// Lines that the game wrote while sharing was paused are skipped, not sent.
-    pub fn skip_new_lines(&mut self) {
-        if let Some((_, tail)) = &mut self.following {
-            tail.skip_to_end();
-        }
-        self.pending.clear();
-    }
-
-    /// Looks for new blueprints and sends them. Gives a line for the member when there is something to say.
-    pub async fn poll(&mut self, site: &Site) -> Option<String> {
-        let Some(folder) = &self.folder else {
+    /// Reads what is new in the logs. Gives a line for the member when there is something to say.
+    pub async fn read(&mut self, site: &Site) -> Option<String> {
+        let Some(folder) = self.folder.clone() else {
             let first_time = !std::mem::replace(&mut self.said_not_found, true);
             return first_time.then(|| {
                 "Blueprint import: Game.log not found. Run  cml-companion blueprints --folder <LIVE folder>  once."
@@ -100,18 +100,31 @@ impl BlueprintWatch {
         };
         if let Some((scanner, tail)) = &mut self.following {
             self.pending.extend(scanner.scan(&tail.new_text()));
-        } else {
-            let mut scanner = match site.blueprint_catalog().await {
-                Ok(catalog) => Scanner::new(catalog?, self.any_language),
-                Err(e) => return Some(format!("Blueprint import: {e}.")),
-            };
-            for log in gamelog::saved_logs(folder) {
-                self.pending.extend(scanner.scan(&gamelog::read(&log)));
-            }
-            let mut tail = Tail::new(gamelog::current_log(folder));
-            self.pending.extend(scanner.scan(&tail.new_text()));
-            self.following = Some((scanner, tail));
+            return None;
         }
+        let mut scanner = match site.blueprint_catalog().await {
+            Ok(catalog) => Scanner::new(catalog?, self.any_language),
+            Err(e) => return Some(format!("Blueprint import: {e}.")),
+        };
+        let first_read = in_background(move || {
+            let mut found: Vec<Blueprint> =
+                gamelog::saved_logs(&folder).iter().flat_map(|log| scanner.scan_file(log)).collect();
+            let mut tail = Tail::new(gamelog::current_log(&folder));
+            found.extend(scanner.scan(&tail.new_text()));
+            (found, scanner, tail)
+        });
+        match first_read.await {
+            Ok((found, scanner, tail)) => {
+                self.pending = found;
+                self.following = Some((scanner, tail));
+                None
+            }
+            Err(e) => Some(format!("Blueprint import: {e}")),
+        }
+    }
+
+    /// Sends the blueprints that were found. Gives a line for the member when there is something to say.
+    pub async fn send(&mut self, site: &Site) -> Option<String> {
         if self.pending.is_empty() {
             return None;
         }

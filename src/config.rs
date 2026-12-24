@@ -1,7 +1,8 @@
 //! The settings file, `%APPDATA%\CML Companion\config.json`.
 
-use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -36,12 +37,24 @@ pub fn path() -> PathBuf {
     base.join("CML Companion").join("config.json")
 }
 
-/// Reads the settings. A missing or damaged file gives the defaults: not paired, so nothing is sent.
+/// Reads the settings. A file that can't be read gives the defaults: not paired, so nothing is sent.
 pub fn load() -> Config {
-    let mut config: Config =
-        std::fs::read_to_string(path()).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    read(&path()).unwrap_or_else(|_| usable(Config::default()))
+}
+
+/// The settings in this file, or the defaults when there is no file or it is damaged.
+fn read(path: &Path) -> io::Result<Config> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(usable(serde_json::from_str(&text).unwrap_or_default())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(usable(Config::default())),
+        Err(e) => Err(e),
+    }
+}
+
+/// Makes sure that there is a site, and that the token only goes to the site it is for.
+fn usable(mut config: Config) -> Config {
     if !address::site_allowed(&config.site) {
-        // Empty, or not https. A token for another address must not go to the normal site.
+        // Empty, or not https.
         if !config.site.is_empty() {
             config.token = None;
         }
@@ -50,37 +63,40 @@ pub fn load() -> Config {
     config
 }
 
-fn save(config: &Config) -> std::io::Result<()> {
-    let path = path();
+/// Changes the settings file, starting from what is on disk now. The lock is there because two tasks, or the tray app and
+/// a command, can do this at the same time. Without it, a blueprint import that ends just after Unpair could bring the
+/// token back.
+pub fn update(change: impl FnOnce(&mut Config)) -> io::Result<()> {
+    update_file(&path(), change)
+}
+
+fn update_file(path: &Path, change: impl FnOnce(&mut Config)) -> io::Result<()> {
     if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder)?;
+        fs::create_dir_all(folder)?;
     }
-    std::fs::write(&path, serde_json::to_string_pretty(config)?)?;
+    let lock = File::create(path.with_extension("lock"))?;
+    lock.lock()?;
+    // If the file is there but can't be read, stop here. Saving the defaults over it would lose the member's choices.
+    let mut config = read(path)?;
+    change(&mut config);
+    // Write a new file first and then swap it in, so that a crash can't leave half a file.
+    let new = path.with_extension("new");
+    fs::write(&new, serde_json::to_string_pretty(&config)?)?;
     // The file holds the upload token. On Windows, %APPDATA% is already private to the account.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        fs::set_permissions(&new, fs::Permissions::from_mode(0o600))?;
     }
-    Ok(())
-}
-
-/// Changes the settings file, starting from what is on disk now. Two tasks can't undo each other's changes this way:
-/// a blueprint import that finishes after Unpair must not bring the token back.
-pub fn update(change: impl FnOnce(&mut Config)) -> std::io::Result<()> {
-    static LOCK: Mutex<()> = Mutex::new(());
-    let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut config = load();
-    change(&mut config);
-    save(&config)
+    fs::rename(&new, path)
 }
 
 /// Unpair: deletes the token, the handle, the saved passphrase and the unread death lines from this PC.
-pub fn forget_member() -> std::io::Result<()> {
+pub fn forget_member() -> io::Result<()> {
     #[cfg(windows)]
     crate::secret::forget();
     // The file is usually not there, so an error here is normal.
-    let _ = std::fs::remove_file(crate::kills::unread_path());
+    let _ = fs::remove_file(crate::kills::unread_path());
     update(|c| {
         c.token = None;
         c.sc_handle = None;
@@ -93,10 +109,51 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pause_is_kept_in_the_settings_file() {
-        let paused = Config { paused: true, ..Default::default() };
-        let text = serde_json::to_string(&paused).unwrap();
-        assert!(serde_json::from_str::<Config>(&text).unwrap().paused);
+    fn changes_are_kept() {
+        let folder = crate::test_folder("config");
+        let path = folder.join("config.json");
+        assert_eq!(read(&path).unwrap().site, DEFAULT_SITE, "no file yet");
+        update_file(&path, |c| c.token = Some("t".into())).unwrap();
+        update_file(&path, |c| c.paused = true).unwrap();
+        let config = read(&path).unwrap();
+        assert!(config.paused);
+        assert_eq!(config.token.as_deref(), Some("t"));
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_overwritten() {
+        let folder = crate::test_folder("config-unreadable");
+        let path = folder.join("config.json");
+        // Not text, so reading it fails.
+        fs::write(&path, [0xff, 0xfe]).unwrap();
+        assert!(update_file(&path, |c| c.paused = true).is_err());
+        assert_eq!(fs::read(&path).unwrap(), [0xff, 0xfe]);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn many_changes_at_once_do_not_undo_each_other() {
+        let folder = crate::test_folder("config-many");
+        let path = folder.join("config.json");
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..10 {
+                        update_file(&path, |c| c.sc_handle.get_or_insert_default().push('x')).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(read(&path).unwrap().sc_handle.unwrap().len(), 80);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_token_for_another_address_is_not_used() {
+        let odd = Config { site: "http://example.com".into(), token: Some("t".into()), ..Default::default() };
+        let config = usable(odd);
+        assert_eq!((config.site.as_str(), config.token), (DEFAULT_SITE, None));
     }
 
     #[test]

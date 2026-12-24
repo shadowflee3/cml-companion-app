@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use sc_telemetry_client::Passphrase;
 use serde_json::json;
+use zeroize::Zeroizing;
 
 use crate::config::{self, Config};
 use crate::privacy::Privacy;
@@ -19,11 +20,11 @@ Double-click cml-companion.exe (no arguments) to run it in the system tray.
 
   cml-companion pair [--site https://cml.tools]   link this PC to your CML.tools account
   cml-companion run [--game 127.0.0.1:2942]       read telemetry and upload while you play
-  cml-companion run --mock <RSI handle>           replay a short test flight, no game needed
-  cml-companion blueprints [--folder <LIVE folder>] [--any-language]
+  cml-companion run --mock <RSI handle>           send a short made-up test flight to your own account
+  cml-companion blueprints [--folder <LIVE folder>] [--any-language | --english-only]
                                                   add the blueprints in your Game.log to CML.tools
   cml-companion status                            show settings and what the server allows
-  cml-companion unpair                            forget this PC's token
+  cml-companion unpair                            forget this PC's token (also closes the tray app)
   cml-companion update [--yes]                    check CML.tools for a newer app (--yes installs it)
   cml-companion tray                              start the tray app (Windows)
   cml-companion quit                              close the running tray app (Windows, used by the installer)
@@ -91,6 +92,11 @@ async fn pair(args: &[String]) -> Result<(), String> {
 }
 
 fn unpair() -> Result<(), String> {
+    // The tray app holds the token in memory.
+    #[cfg(windows)]
+    if !crate::tray::quit_running_copy() {
+        return Err("The tray app is running and did not close. Quit it from its menu first.".into());
+    }
     config::forget_member().map_err(|e| format!("Could not save: {e}"))?;
     println!("This PC's token and saved passphrase are deleted.");
     println!("To remove the PC on the site too, press Unpair on My profile.");
@@ -103,6 +109,7 @@ async fn status() -> Result<(), String> {
     println!("Site:       {}", config.site);
     println!("Paired:     {}", if config.token.is_some() { "yes" } else { "no" });
     println!("SC handle:  {}", config.sc_handle.as_deref().unwrap_or("-"));
+    println!("Paused:     {}", if config.paused { "yes" } else { "no" });
     if config.token.is_none() {
         return Ok(());
     }
@@ -120,7 +127,9 @@ async fn status() -> Result<(), String> {
     println!("Kill feed:  {}", on(settings.import_kills));
     println!("Blueprints: {}", on(settings.import_blueprints));
     println!("Live op:    {}", settings.live_op.as_deref().unwrap_or("none"));
-    println!("\n{}", settings.summary());
+    let summary =
+        if config.paused { "Sharing is paused on this PC. No game data is sent." } else { settings.summary() };
+    println!("\n{summary}");
     Ok(())
 }
 
@@ -129,7 +138,11 @@ async fn import_blueprints(args: &[String]) -> Result<(), String> {
     if let Some(folder) = value_of(args, "--folder") {
         config.game_folder = Some(folder.to_owned());
     }
-    config.any_language |= has(args, "--any-language");
+    if has(args, "--any-language") {
+        config.any_language = true;
+    } else if has(args, "--english-only") {
+        config.any_language = false;
+    }
     let result = blueprints::import(config, &|line| println!("{line}")).await?;
     println!("{result}");
     Ok(())
@@ -164,6 +177,9 @@ async fn update_app(args: &[String]) -> Result<(), String> {
 
 async fn run_session(args: &[String]) -> Result<(), String> {
     let config = paired_config()?;
+    if config.paused {
+        return Err("Sharing is paused on this PC. Choose Resume sharing in the tray menu first.".into());
+    }
     let control = Arc::new(Control::new(false));
     let stop = control.clone();
     tokio::spawn(async move {
@@ -185,7 +201,7 @@ async fn run_session(args: &[String]) -> Result<(), String> {
                 "--game must be an address on this PC, such as {GAME_ADDRESS}. The passphrase goes nowhere else."
             ));
         }
-        let passphrase = std::env::var("CML_TELEMETRY_PASSPHRASE").unwrap_or_else(|_| ask_passphrase());
+        let passphrase = std::env::var("CML_TELEMETRY_PASSPHRASE").map_or_else(|_| ask_passphrase(), Zeroizing::new);
         let passphrase = Passphrase::parse(&passphrase).map_err(|e| format!("That passphrase is not valid: {e}"))?;
         println!("Reading telemetry from {address}. Press Ctrl+C to stop.");
         session::run(config, Game { address, passphrase, mock: false }, control, out).await
@@ -213,21 +229,22 @@ async fn run_mock(_: &str, _: Config, _: Arc<Control>, _: Sink) -> Result<End, S
 }
 
 #[cfg(not(windows))]
-fn ask_passphrase() -> String {
+fn ask_passphrase() -> Zeroizing<String> {
     println!("Paste the Game Telemetry passphrase from Star Citizen");
     println!("(Options > Comms, FOIP, VR & Head Tracking). It is kept in memory only.");
-    rpassword::prompt_password("Passphrase: ").unwrap_or_default()
+    rpassword::prompt_password("Passphrase: ").unwrap_or_default().into()
 }
 
 /// The Command Prompt keeps reading the keyboard while this windowed program runs, so the passphrase is asked for in a
 /// small window.
 #[cfg(windows)]
-fn ask_passphrase() -> String {
+fn ask_passphrase() -> Zeroizing<String> {
     println!("Paste the Game Telemetry passphrase in the window that opened. It is kept in memory only.");
     crate::tray::ask_passphrase().unwrap_or_default()
 }
 
-/// Prints the uploads of the test flight, one JSON per line. Handy to see what is sent, and to test a server.
+/// Prints the telemetry uploads of the test flight, one JSON per line, with location and health on. Handy to see what is
+/// sent, and to test a server.
 fn print_mock_payloads(handle: &str) {
     const FRAMES_PER_UPLOAD: usize = 10;
     // The flight starts a minute ago, so that all of it is in the past.

@@ -1,7 +1,7 @@
 //! The loop that runs while the app is on: it reads the game's telemetry and uploads what the member allows.
 //! Used by the `run` command and by the tray app.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 use tokio::time::{sleep_until, Instant};
 
 use crate::blueprints::BlueprintWatch;
-use crate::config::Config;
+use crate::config::{self, Config};
 use crate::kills::KillWatch;
 use crate::settings::Settings;
 use crate::site::{Site, SiteError};
@@ -22,8 +22,12 @@ use crate::tracker::Tracker;
 /// Where the game offers its telemetry.
 pub const GAME_ADDRESS: &str = "127.0.0.1:2942";
 
-/// Most events kept while the site can't be reached. Newer ones are dropped.
+/// Most events kept while the site can't be reached. The oldest are dropped first.
 const MAX_QUEUE: usize = 2000;
+/// Most events in one upload. The site takes up to 500.
+const MAX_EVENTS_PER_UPLOAD: usize = 200;
+/// If the site fails this many times in a row on the same events, they are dropped, so that they don't block the rest.
+const MAX_FAILURES: u32 = 10;
 /// Most frames kept while an upload is under way.
 const MAX_WAITING_FRAMES: usize = 2000;
 /// After an important change (seat, ship, downed, death...) an upload follows about this soon. A seat and its ship name
@@ -36,6 +40,8 @@ const FIRST_UPLOAD: Duration = Duration::from_secs(5);
 const READ_SETTINGS_EVERY: Duration = Duration::from_secs(60);
 /// While nothing may be sent, look more often, so that sharing starts soon after an op does.
 const READ_SETTINGS_WHILE_CLOSED_EVERY: Duration = Duration::from_secs(20);
+/// Nothing is sent on settings that are older than this. So if the site can't tell what the member allows, sending stops.
+const SETTINGS_GOOD_FOR: Duration = Duration::from_secs(90);
 const READ_BLUEPRINTS_EVERY: Duration = Duration::from_secs(60);
 const READ_KILLS_EVERY: Duration = Duration::from_secs(15);
 /// How long to look for the game often. The tray usually starts before the game does.
@@ -68,6 +74,8 @@ pub type Sink = Arc<dyn Fn(Note) + Send + Sync>;
 pub struct Control {
     stop: AtomicBool,
     paused: AtomicBool,
+    /// How often sharing was paused. A pause can begin and end while the loop waits for an upload; the count shows it.
+    pauses: AtomicUsize,
     changed: tokio::sync::Notify,
 }
 
@@ -83,6 +91,9 @@ impl Control {
 
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn set_paused(&self, paused: bool) {
+        if paused {
+            self.pauses.fetch_add(1, Ordering::SeqCst);
+        }
         self.paused.store(paused, Ordering::SeqCst);
         self.changed.notify_one();
     }
@@ -93,6 +104,10 @@ impl Control {
 
     fn paused(&self) -> bool {
         self.paused.load(Ordering::SeqCst)
+    }
+
+    fn pauses(&self) -> usize {
+        self.pauses.load(Ordering::SeqCst)
     }
 }
 
@@ -126,7 +141,7 @@ pub async fn run(config: Config, game: Game, control: Arc<Control>, out: Sink) -
         fast_until: Some(Instant::now() + LOOK_OFTEN_FOR),
     };
     let reader = stream::spawn(dial, senders);
-    let mut frames = keep_every_frame(receivers.frames);
+    let mut frames = keep_frames(receivers.frames, control.clone());
     let mut session = Session::new(&config, control.clone(), out);
     session.out(Note::Game(GameLink::Waiting));
     session.read_settings().await;
@@ -134,7 +149,7 @@ pub async fn run(config: Config, game: Game, control: Arc<Control>, out: Sink) -
     let end = loop {
         tokio::select! {
             frame = frames.recv() => match frame {
-                Some(frame) => session.on_frame(&frame),
+                Some(arrival) => session.on_arrival(arrival),
                 None => break End::Lost,
             },
             changed = receivers.status.changed() => {
@@ -142,7 +157,7 @@ pub async fn run(config: Config, game: Game, control: Arc<Control>, out: Sink) -
                 let status = receivers.status.borrow_and_update().clone();
                 if session.on_status(status) == GameLink::Refused { break End::Refused; }
             }
-            () = sleep_until(session.next_upload) => session.upload().await,
+            () = sleep_until(session.next_upload) => session.on_upload_time().await,
             () = sleep_until(session.next_settings) => session.read_settings().await,
             () = sleep_until(session.next_blueprints), if !game.mock => session.read_blueprints().await,
             () = sleep_until(session.next_kills), if !game.mock => session.read_kills(),
@@ -152,7 +167,7 @@ pub async fn run(config: Config, game: Game, control: Arc<Control>, out: Sink) -
                     session.say("Stopped.");
                     break End::Stopped;
                 }
-                session.on_pause_changed();
+                session.notice_pause();
             }
         }
         if game.mock && session.tracker.mock_done() && session.queue.is_empty() {
@@ -165,16 +180,24 @@ pub async fn run(config: Config, game: Game, control: Arc<Control>, out: Sink) -
     end
 }
 
-/// The SDK only holds the newest frame. This keeps the others too, because a frame can carry an event (a seat change, a
-/// death) that would be missed while an upload is under way.
-fn keep_every_frame(mut newest: stream::FrameReceiver) -> mpsc::Receiver<TelemetryStreamResponse> {
+/// A frame as it came in. No frame means that the game isn't connected (any more).
+struct Arrival {
+    frame: Option<TelemetryStreamResponse>,
+    /// `Control::pauses` at that time.
+    pauses: usize,
+}
+
+/// The SDK only holds the newest frame. This keeps the ones before it too, because a frame can carry an event (a seat
+/// change, a death) that would be missed while an upload is under way. Frames that come in during a pause are not kept.
+fn keep_frames(mut newest: stream::FrameReceiver, control: Arc<Control>) -> mpsc::Receiver<Arrival> {
     let (sender, receiver) = mpsc::channel(MAX_WAITING_FRAMES);
     tokio::spawn(async move {
         while newest.changed().await.is_ok() {
             let frame = newest.borrow_and_update().clone();
-            // Empty while the game isn't connected. When there is no room, the frame is left out.
-            if let Some(frame) = frame {
-                let _ = sender.try_send(frame);
+            // Read before `paused`: if a pause begins in between, the count is the old one and the frame is not used.
+            let pauses = control.pauses();
+            if !control.paused() && sender.send(Arrival { frame, pauses }).await.is_err() {
+                break;
             }
         }
     });
@@ -187,12 +210,17 @@ struct Session {
     out: Sink,
     /// None until they were read, and after the site said that this PC isn't paired.
     settings: Option<Settings>,
+    settings_read: Instant,
     tracker: Tracker,
     /// Events that wait for the next upload.
     queue: Vec<Value>,
     blueprints: BlueprintWatch,
     kills: KillWatch,
     was_paused: bool,
+    /// `Control::pauses` when this was last looked at.
+    pauses_seen: usize,
+    /// Uploads in a row that the site could not handle.
+    failures: u32,
     last_upload: Instant,
     next_upload: Instant,
     next_settings: Instant,
@@ -207,16 +235,19 @@ struct Session {
 impl Session {
     fn new(config: &Config, control: Arc<Control>, out: Sink) -> Self {
         let now = Instant::now();
-        let session = Session {
+        let mut session = Session {
             site: Site::new(config),
             was_paused: control.paused(),
+            pauses_seen: control.pauses(),
             control,
             out,
             settings: None,
+            settings_read: now,
+            failures: 0,
             tracker: Tracker::new(),
             queue: Vec::new(),
-            blueprints: BlueprintWatch::new(config),
-            kills: KillWatch::new(config.game_folder.as_deref()),
+            blueprints: BlueprintWatch::default(),
+            kills: KillWatch::default(),
             last_upload: now,
             next_upload: now + FIRST_UPLOAD,
             next_settings: now + READ_SETTINGS_EVERY,
@@ -226,8 +257,9 @@ impl Session {
             last_summary: String::new(),
             last_answer: String::new(),
         };
+        session.look_for_logs(config);
         if session.was_paused {
-            session.say("Sharing is paused on this PC. Nothing is sent.");
+            session.say("Sharing is paused on this PC. No game data is sent.");
         }
         session
     }
@@ -240,24 +272,38 @@ impl Session {
         self.out(Note::Say(line.into()));
     }
 
-    /// The one gate for telemetry and kills. While it is closed they are not queued and not sent.
-    fn may_send(&self) -> bool {
+    /// Whether telemetry and kills may be kept for the next upload. While they may not, they are dropped.
+    fn may_queue(&self) -> bool {
         !self.control.paused() && self.settings.as_ref().is_some_and(Settings::may_send)
     }
 
-    fn enqueue(&mut self, events: Vec<Value>) {
-        let room = MAX_QUEUE.saturating_sub(self.queue.len());
-        self.queue.extend(events.into_iter().take(room));
+    /// Whether they may be sent now: the same, on settings that are not too old.
+    fn may_send(&self) -> bool {
+        self.may_queue() && self.settings_read.elapsed() < SETTINGS_GOOD_FOR
     }
 
-    fn on_frame(&mut self, frame: &TelemetryStreamResponse) {
-        // While paused, frames are read and dropped: nothing is kept for later.
-        if self.control.paused() {
+    fn enqueue(&mut self, events: Vec<Value>) {
+        self.queue.extend(events);
+        let too_many = self.queue.len().saturating_sub(MAX_QUEUE);
+        self.queue.drain(..too_many);
+    }
+
+    fn look_for_logs(&mut self, config: &Config) {
+        self.blueprints.look_for_log(config);
+        self.kills.look_for_log(config.game_folder.as_deref());
+    }
+
+    fn on_arrival(&mut self, arrival: Arrival) {
+        self.notice_pause();
+        if self.control.paused() || arrival.pauses != self.pauses_seen {
             return;
         }
         // With sharing off, the newest state is kept in memory only, so that it is right when sharing starts.
-        let events = self.tracker.absorb(frame);
-        if self.may_send() {
+        let events = match &arrival.frame {
+            Some(frame) => self.tracker.absorb(frame),
+            None => self.tracker.game_closed(),
+        };
+        if self.may_queue() {
             self.enqueue(events);
             if self.tracker.wants_early_upload() {
                 self.next_upload = early_upload(Instant::now(), self.last_upload, self.next_upload);
@@ -273,7 +319,10 @@ impl Session {
         };
         if status != self.last_status {
             match &status {
-                ConnectionStatus::Connected => self.say("Connected to the game."),
+                ConnectionStatus::Connected => {
+                    self.say("Connected to the game.");
+                    self.look_for_logs(&config::load());
+                }
                 ConnectionStatus::Disconnected { last_error: Some(e) } => {
                     self.say(format!("Waiting for the game ({e})."))
                 }
@@ -285,22 +334,39 @@ impl Session {
         link
     }
 
-    /// Uploads if that is allowed now, and plans the next time.
-    async fn upload(&mut self) {
+    async fn on_upload_time(&mut self) {
+        self.notice_pause();
         let interval = self.settings.as_ref().map_or(READ_SETTINGS_EVERY, |s| s.interval);
         self.next_upload = Instant::now() + interval;
+        // After a while without an answer from the site, ask first what is still allowed.
+        if self.may_queue() && !self.may_send() {
+            self.read_settings().await;
+        }
+        self.upload().await;
+        if self.queue.len() > MAX_EVENTS_PER_UPLOAD {
+            self.next_upload = Instant::now() + MIN_UPLOAD_GAP;
+        }
+    }
+
+    /// Uploads if that is allowed now.
+    async fn upload(&mut self) {
         if !self.may_send() {
             return;
         }
         self.last_upload = Instant::now();
         self.tracker.mark_uploaded();
-        let Some(body) = self.upload_body() else {
+        let count = self.queue.len().min(MAX_EVENTS_PER_UPLOAD);
+        let Some(body) = self.upload_body(count) else {
             return;
         };
         let answer = match self.site.send_telemetry(&body).await {
             Ok((status, answer)) => {
-                // Whatever the site answered, these events were offered once. They are dropped, not kept.
-                self.queue.clear();
+                self.failures = if is_passing_trouble(status) { self.failures + 1 } else { 0 };
+                if self.failures == 0 || self.failures >= MAX_FAILURES {
+                    // The site has seen these events. Whatever it answered, they are not offered again.
+                    self.queue.drain(..count);
+                    self.failures = 0;
+                }
                 if refused_by_settings(status, &answer) {
                     // Sharing was switched off, or the op is over: read the settings now, not in a minute.
                     self.next_settings = Instant::now();
@@ -318,14 +384,15 @@ impl Session {
         }
     }
 
-    /// None when there is nothing to send, or when the game hasn't said who the player is yet.
-    fn upload_body(&self) -> Option<Value> {
+    /// The first `count` events and the current status. None when there is nothing to send, or when the game hasn't said
+    /// who the player is yet.
+    fn upload_body(&self, count: usize) -> Option<Value> {
         let snapshot = self.tracker.snapshot();
-        if self.queue.is_empty() && snapshot.is_none() {
+        if count == 0 && snapshot.is_none() {
             return None;
         }
         let player = self.tracker.player_name()?;
-        Some(json!({ "player_name": player, "events": self.queue, "snapshot": snapshot }))
+        Some(json!({ "player_name": player, "events": self.queue[..count], "snapshot": snapshot }))
     }
 
     async fn read_settings(&mut self) {
@@ -336,10 +403,13 @@ impl Session {
                 self.settings = None;
                 self.queue.clear();
             }
-            // Any other trouble: keep the settings that were read last.
+            // Any other trouble: the settings that were read last count for a little longer (SETTINGS_GOOD_FOR).
             Err(SiteError::Other(_)) => {}
         }
         let summary = match &self.settings {
+            Some(_) if self.settings_read.elapsed() >= SETTINGS_GOOD_FOR => {
+                "Could not read your CML.tools settings for a while. Nothing is sent until that works again."
+            }
             Some(settings) => settings.summary(),
             None => "Could not read your CML.tools settings yet; will retry.",
         };
@@ -364,28 +434,41 @@ impl Session {
         if !new.share_location {
             drop_locations(&mut self.queue);
         }
+        if !new.import_kills {
+            self.queue.retain(|event| event["kind"] != "kill_log");
+        }
         self.tracker.set_privacy(new.privacy());
         // A shorter interval (an op just started) counts from the last upload, not from the next one.
         self.next_upload = self.next_upload.min(self.last_upload + new.interval);
         self.settings = Some(new);
+        self.settings_read = Instant::now();
     }
 
     async fn read_blueprints(&mut self) {
         self.next_blueprints = Instant::now() + READ_BLUEPRINTS_EVERY;
-        // Blueprint import has its own switch on the site. It doesn't depend on telemetry sharing.
-        let on = self.settings.as_ref().is_some_and(|s| s.import_blueprints);
-        if on && !self.control.paused() {
-            if let Some(line) = self.blueprints.poll(&self.site).await {
-                self.say(line);
-            }
+        if !self.may_import_blueprints() {
+            return;
+        }
+        let read = self.blueprints.read(&self.site).await;
+        // Reading many logs can take a while, and the member can press Pause meanwhile.
+        let sent = if self.may_import_blueprints() { self.blueprints.send(&self.site).await } else { None };
+        for line in [read, sent].into_iter().flatten() {
+            self.say(line);
         }
     }
 
+    /// Blueprint import has its own switch on the site. It doesn't depend on telemetry sharing.
+    fn may_import_blueprints(&self) -> bool {
+        let on = self.settings.as_ref().is_some_and(|s| s.import_blueprints);
+        on && !self.control.paused() && self.settings_read.elapsed() < SETTINGS_GOOD_FOR
+    }
+
     fn read_kills(&mut self) {
+        self.notice_pause();
         self.next_kills = Instant::now() + READ_KILLS_EVERY;
         let settings = self.settings.as_ref().filter(|s| s.import_kills);
         match settings.map(|s| s.share_location) {
-            Some(share_location) if self.may_send() => {
+            Some(share_location) if self.may_queue() => {
                 let events = self.kills.poll(share_location);
                 self.enqueue(events);
             }
@@ -393,18 +476,21 @@ impl Session {
         }
     }
 
-    fn on_pause_changed(&mut self) {
-        let paused = self.control.paused();
-        if paused && !self.was_paused {
+    /// Reacts to Pause and Resume. Everything from the paused time is dropped, not sent later.
+    fn notice_pause(&mut self) {
+        let (paused, pauses) = (self.control.paused(), self.control.pauses());
+        if pauses != self.pauses_seen {
+            self.pauses_seen = pauses;
             self.queue.clear();
-            self.say("Sharing paused on this PC. Nothing is sent until you resume.");
-        } else if !paused && self.was_paused {
-            // Start afresh: nothing from the paused time is sent later.
             self.tracker = Tracker::new();
             if let Some(s) = &self.settings {
                 self.tracker.set_privacy(s.privacy());
             }
-            self.blueprints.skip_new_lines();
+            self.kills.skip();
+        }
+        if paused && !self.was_paused {
+            self.say("Sharing paused on this PC. No game data is sent until you resume.");
+        } else if !paused && self.was_paused {
             self.kills.skip();
             self.next_upload = Instant::now() + FIRST_UPLOAD;
             self.say("Sharing resumed.");
@@ -437,6 +523,11 @@ fn drop_locations(queue: &mut Vec<Value>) {
     }
 }
 
+/// The site is restarting or busy. The same events can be sent again: each has an id, so the site stores it once.
+fn is_passing_trouble(status: StatusCode) -> bool {
+    status == StatusCode::TOO_MANY_REQUESTS || (status.is_server_error() && status != StatusCode::SERVICE_UNAVAILABLE)
+}
+
 /// The site refused because of the member's settings, or because no op is live.
 fn refused_by_settings(status: StatusCode, answer: &Value) -> bool {
     matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE)
@@ -459,6 +550,7 @@ fn describe_answer(status: StatusCode, answer: &Value) -> String {
         StatusCode::UNAUTHORIZED => {
             format!("The site refused the upload: {}.", SiteError::NotPaired)
         }
+        _ if is_passing_trouble(status) => format!("CML.tools has a problem ({status}); will retry."),
         _ => match answer["message"].as_str() {
             Some(reason) => format!("CML.tools refused the upload: {reason}"),
             None => format!("CML.tools refused the upload ({status})."),

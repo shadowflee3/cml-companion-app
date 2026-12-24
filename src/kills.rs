@@ -77,8 +77,8 @@ fn clean(text: &str, max: usize) -> String {
     text.trim().chars().filter(|c| !c.is_control()).take(max).collect()
 }
 
-/// What is sent for a death line. The id comes from the line itself, so the site can store a line that is read twice
-/// (after a restart) only once.
+/// What is sent for a death line. The id comes from the line itself, so the site stores a death only once, even if two
+/// copies of the app read the same log.
 fn event(line: &str, kill: Kill, share_location: bool) -> Value {
     let id: String = Sha256::digest(line).iter().take(12).map(|byte| format!("{byte:02x}")).collect();
     let mut event = json!({
@@ -125,17 +125,23 @@ fn keep_unread(lines: &[&str]) -> std::io::Result<()> {
 }
 
 /// Follows Game.log while the app runs.
+#[derive(Default)]
 pub struct KillWatch {
     tail: Option<Tail>,
 }
 
 impl KillWatch {
-    /// Starts at the end of the log: what is in it already is from before the app was sharing.
-    pub fn new(game_folder: Option<&str>) -> Self {
-        let mut watch =
-            KillWatch { tail: gamelog::find_folder(game_folder).map(|f| Tail::new(gamelog::current_log(&f))) };
-        watch.skip();
-        watch
+    /// Looks for the log. This is done at the start and each time the game connects: before the first game there may be
+    /// no log yet, and LIVE and PTU have their own. A log that is new here is read from its end, because what is in it
+    /// already is from before the app was sharing.
+    pub fn look_for_log(&mut self, game_folder: Option<&str>) {
+        let Some(log) = gamelog::find_folder(game_folder).map(|folder| gamelog::current_log(&folder)) else {
+            return;
+        };
+        if self.tail.as_ref().is_none_or(|tail| tail.path() != log) {
+            self.tail = Some(Tail::new(log));
+            self.skip();
+        }
     }
 
     /// Events for the deaths since the last call.
@@ -211,10 +217,14 @@ mod tests {
     fn deaths_from_before_the_start_are_not_sent() {
         let folder = crate::test_folder("kills");
         let log = folder.join("Game.log");
+        let mut watch = KillWatch::default();
+        watch.look_for_log(folder.to_str());
+        assert!(watch.poll(false).is_empty(), "no log yet");
         std::fs::write(&log, format!("{LINE}\n")).unwrap();
-        let mut watch = KillWatch::new(folder.to_str());
+        watch.look_for_log(folder.to_str());
         assert!(watch.poll(false).is_empty());
         std::fs::write(&log, format!("{LINE}\n{LINE}\n")).unwrap();
+        watch.look_for_log(folder.to_str());
         assert_eq!(watch.poll(false).len(), 1);
         std::fs::remove_dir_all(&folder).unwrap();
     }

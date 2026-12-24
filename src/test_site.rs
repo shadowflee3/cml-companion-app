@@ -53,7 +53,8 @@ impl TestSite {
         Self::serve(Duration::ZERO, move |_| ("200 OK".to_owned(), file.to_vec())).await
     }
 
-    async fn serve(
+    /// Answers every request with the status and body that `answer` gives. An upload takes `upload_time`.
+    pub async fn serve(
         upload_time: Duration,
         answer: impl Fn(&Request) -> (String, Vec<u8>) + Clone + Send + 'static,
     ) -> Self {

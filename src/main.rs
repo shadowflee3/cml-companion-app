@@ -6,8 +6,9 @@
 //! password. The Game Telemetry passphrase only goes to the game on this PC.
 //!
 //! Where to start reading:
-//! - `Settings::may_send` in settings.rs decides whether anything may be sent.
-//! - `Session::upload` in session.rs is the only place that sends telemetry.
+//! - `Settings::may_send` in settings.rs says whether the member's settings allow telemetry.
+//! - `Session::may_send` in session/mod.rs adds Pause and the age of those settings. `Session::upload` asks it, and is the
+//!   only place that sends telemetry.
 //! - privacy.rs takes out what the member keeps on their PC.
 //!
 //! On Windows, starting the app without arguments (a double-click, or Start with Windows) runs it in the system tray.

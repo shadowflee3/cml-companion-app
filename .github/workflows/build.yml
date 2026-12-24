@@ -73,3 +73,14 @@ jobs:
         with:
           name: screenshots
           path: screenshots/
+      - name: Temporary - show the screenshots in the log
+        if: always()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem screenshots/*.png | ForEach-Object {
+            $p = [System.Drawing.Image]::FromFile($_.FullName)
+            $m = [IO.MemoryStream]::new()
+            $p.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            Write-Host "IMG $($_.BaseName) $([Convert]::ToBase64String($m.ToArray()))"
+          }

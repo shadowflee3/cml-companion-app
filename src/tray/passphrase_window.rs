@@ -21,7 +21,7 @@ thread_local!(static ANSWER: RefCell<Option<Answer>> = const { RefCell::new(None
 /// Where the passphrase goes: to the `run` command that asked for it, instead of into a new session.
 enum Answer {
     Wanted,
-    Given(String),
+    Given(Zeroizing<String>),
 }
 
 /// Opens the window. `error` says why it is asked for again.
@@ -29,8 +29,13 @@ pub fn open(error: &str) {
     let Some(window) = panel::open(Kind::Passphrase, "CML Companion - Game Telemetry passphrase", 212) else {
         return;
     };
-    let intro = "Paste your Game Telemetry passphrase to start sharing. It is saved on this PC, encrypted for your \
-        Windows account, and never sent to CML.tools. If you make a new one in the game, the app asks again.";
+    let intro = if ANSWER.with_borrow(Option::is_some) {
+        "Paste your Game Telemetry passphrase to start sharing. This command keeps it in memory only. It is never sent \
+            to CML.tools."
+    } else {
+        "Paste your Game Telemetry passphrase to start sharing. It is saved on this PC, encrypted for your Windows \
+            account, and never sent to CML.tools. If you make a new one in the game, the app asks again."
+    };
     panel::add_text(window, intro, 14, 48, INTRO);
     let hint = "In Star Citizen: Options > Comms, FOIP, VR & Head Tracking > Game Telemetry Passphrase";
     panel::add_text(window, hint, 64, 34, HINT);
@@ -44,7 +49,7 @@ pub fn open(error: &str) {
 }
 
 /// For the `run` command: shows the window and waits. None when the member closed it.
-pub fn ask() -> Option<String> {
+pub fn ask() -> Option<Zeroizing<String>> {
     panel::register_class();
     ANSWER.set(Some(Answer::Wanted));
     open("");
@@ -73,7 +78,7 @@ fn submit(window: HWND) {
         Ok(Some(passphrase)) => {
             win32::set_text(window, EDIT, "");
             if ANSWER.with_borrow(Option::is_some) {
-                ANSWER.set(Some(Answer::Given(text.to_string())));
+                ANSWER.set(Some(Answer::Given(text)));
                 win32::destroy(window);
                 return;
             }

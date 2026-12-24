@@ -1,7 +1,7 @@
 //! The Windows tray app: what runs after a double-click on cml-companion.exe.
 //!
 //! Not paired yet: a small window shows a pairing code and waits. Paired: a small window asks for the Game Telemetry
-//! passphrase, unless one is saved, and then the session (session.rs) runs in the background. The menu of the tray icon
+//! passphrase, unless one is saved, and then the session (session/mod.rs) runs in the background. The menu of the tray icon
 //! shows the status and has everything else.
 //!
 //! This is plain Win32, without a GUI framework, so the app stays small. All windows belong to the main thread. The
@@ -25,9 +25,9 @@ use std::time::Duration;
 
 use sc_telemetry_client::Passphrase;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
+    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM,
 };
-use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::System::Threading::{CreateMutexW, OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub use passphrase_window::ask as ask_passphrase;
@@ -54,6 +54,8 @@ const MUTEX_NAME: &str = r"Local\CMLCompanionTray";
 
 /// How long Quit waits for the last upload.
 const LAST_UPLOAD_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long `cml-companion quit` waits for the running copy. Longer than the running copy itself waits.
+const QUIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 // ---- What the background tasks write and the windows show ----
 
@@ -187,6 +189,10 @@ impl OnlyCopy {
         // SAFETY: the name ends with a 0. GetLastError comes right after the call it is about.
         let (mutex, exists) =
             unsafe { (CreateMutexW(null(), 1, name.as_ptr()), GetLastError() == ERROR_ALREADY_EXISTS) };
+        // No mutex: a copy that runs as administrator has it.
+        if mutex.is_null() {
+            return None;
+        }
         let claim = OnlyCopy(mutex);
         // Dropping the claim closes the handle, so this copy doesn't keep the name alive.
         (!exists).then_some(claim)
@@ -207,17 +213,26 @@ fn running_copy() -> Option<HWND> {
     (!window.is_null()).then_some(window)
 }
 
-/// `cml-companion quit`: asks a running copy to close and waits up to 10 seconds. True when none runs any more.
+/// `cml-companion quit`: asks a running copy to close, and waits until its process has ended, so that its file can be
+/// replaced. True when none runs any more.
 pub fn quit_running_copy() -> bool {
     let Some(window) = running_copy() else {
         return true;
     };
-    // SAFETY: the message has no pointers.
-    unsafe { PostMessageW(window, WM_QUIT_APP, 0, 0) };
-    (0..50).any(|_| {
-        std::thread::sleep(Duration::from_millis(200));
-        running_copy().is_none()
-    })
+    // SAFETY: `id` lives through the call that writes it. The handle is closed once, after its last use. The message has
+    // no pointers.
+    unsafe {
+        let mut id = 0;
+        GetWindowThreadProcessId(window, &raw mut id);
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, id);
+        PostMessageW(window, WM_QUIT_APP, 0, 0);
+        if process.is_null() {
+            return false;
+        }
+        let ended = WaitForSingleObject(process, QUIT_TIMEOUT.as_millis() as u32) == WAIT_OBJECT_0;
+        CloseHandle(process);
+        ended
+    }
 }
 
 /// Handles messages until the app quits.
@@ -375,7 +390,7 @@ fn start_session(passphrase: Option<Passphrase>) {
     icon::update();
     if introduced == Some(false) {
         if paused {
-            let text = "You paused sharing, so nothing about the game is sent. Right-click the tray icon to resume.";
+            let text = "You paused sharing, so no game data is sent. Right-click the tray icon to resume.";
             icon::balloon("CML Companion is running, sharing is paused", text);
         } else {
             let text =

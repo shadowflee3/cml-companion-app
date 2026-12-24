@@ -170,6 +170,26 @@ impl Tracker {
         self.in_game = in_game;
     }
 
+    /// The game closed, crashed, or stopped its telemetry. Ends the session as if the player had left the game.
+    pub fn game_closed(&mut self) -> Vec<Value> {
+        self.latest = None;
+        self.last_sequence = None;
+        self.last_ship = None;
+        self.last_place = None;
+        self.last_quantum = QuantumTravelState::Unspecified;
+        self.last_locomotion = 0;
+        self.contract = ContractLatch::default();
+        self.sent_hull = None;
+        let mut out = Vec::new();
+        if std::mem::replace(&mut self.in_game, false) {
+            self.state = LifeState::Unknown;
+            self.urgent = true;
+            out.extend(self.leave_seat());
+            out.push(self.event("session_end", Value::Null));
+        }
+        out
+    }
+
     fn follow_game_events(&mut self, frame: &TelemetryStreamResponse, out: &mut Vec<Value>) {
         for event in frame.events.iter().flat_map(|e| &e.events) {
             let ship = ship_in(frame);
@@ -532,6 +552,19 @@ mod tests {
         // A new game counts its frames from the start again. The first ones are from before the player is in game.
         let kinds: Vec<Value> = absorb_all(&mut tracker, &frames[..5]).iter().map(|e| e["kind"].clone()).collect();
         assert_eq!(kinds, ["session_end", "session_start", "spawn"]);
+    }
+
+    #[test]
+    fn a_game_that_closes_ends_the_session() {
+        let frames = flight();
+        let mut tracker = Tracker::new();
+        absorb_all(&mut tracker, &frames[..15]);
+        assert!(tracker.snapshot().is_some());
+        let kinds: Vec<Value> = tracker.game_closed().iter().map(|e| e["kind"].clone()).collect();
+        assert_eq!(kinds, ["leave_seat", "session_end"]);
+        assert_eq!(tracker.snapshot(), None, "the last status is not sent again");
+        assert!(tracker.wants_early_upload());
+        assert!(tracker.game_closed().is_empty());
     }
 
     #[test]

@@ -9,14 +9,15 @@
 
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 const LOG_NAME: &str = "Game.log";
 /// Longest item name that is taken seriously, in bytes.
 const MAX_NAME: usize = 120;
 /// Most text read in one go while following the log.
-const MAX_READ: u64 = 64 * 1024 * 1024;
+const MAX_READ: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blueprint {
@@ -42,6 +43,15 @@ impl Scanner {
         let mut found: Vec<Blueprint> = text.lines().filter_map(|line| self.blueprint(line)).collect();
         found.retain(|blueprint| self.seen.insert(blueprint.name.to_lowercase()));
         found
+    }
+
+    /// Scans a whole log, line by line, because logs can be large. One that can't be read has no blueprints.
+    pub fn scan_file(&mut self, path: &Path) -> Vec<Blueprint> {
+        let Ok(file) = File::open(path) else {
+            return Vec::new();
+        };
+        let lines = BufReader::new(file).split(b'\n').map_while(Result::ok);
+        lines.flat_map(|line| self.scan(&String::from_utf8_lossy(&line))).collect()
     }
 
     fn blueprint(&self, line: &str) -> Option<Blueprint> {
@@ -71,7 +81,7 @@ fn is_english_heading(heading: &str) -> bool {
         && ["received", "acquired", "unlocked", "learned"].iter().any(|word| heading.contains(word))
 }
 
-/// The usual install folders, LIVE first.
+/// The usual install folders.
 fn usual_folders() -> impl Iterator<Item = PathBuf> {
     const DRIVES: [&str; 5] = ["C:", "D:", "E:", "F:", "G:"];
     const FOLDERS: [&str; 4] = [
@@ -88,15 +98,19 @@ fn usual_folders() -> impl Iterator<Item = PathBuf> {
     })
 }
 
-/// The folder that holds Game.log: the given one, or else the first usual one that has it.
+/// The folder that holds Game.log: the given one, or else the usual one that the game wrote to last.
 pub fn find_folder(given: Option<&str>) -> Option<PathBuf> {
     let has_log = |folder: &PathBuf| current_log(folder).is_file();
     let Some(given) = given.map(Path::new) else {
-        return usual_folders().find(has_log);
+        return usual_folders().filter(has_log).max_by_key(|folder| written_at(&current_log(folder)));
     };
     let is_the_log = given.file_name().is_some_and(|name| name.eq_ignore_ascii_case(LOG_NAME));
     let folder = if is_the_log { given.parent()? } else { given };
     Some(folder.to_owned()).filter(has_log)
+}
+
+fn written_at(path: &Path) -> Option<SystemTime> {
+    path.metadata().and_then(|m| m.modified()).ok()
 }
 
 /// The log of the running (or last) game session.
@@ -113,7 +127,7 @@ pub fn saved_logs(folder: &Path) -> Vec<PathBuf> {
         .filter_map(|entry| Some(entry.ok()?.path()))
         .filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("log")))
         .collect();
-    logs.sort_by_key(|path| path.metadata().and_then(|m| m.modified()).ok());
+    logs.sort_by_key(|path| written_at(path));
     logs
 }
 
@@ -122,11 +136,6 @@ pub fn all_logs(folder: &Path) -> Vec<PathBuf> {
     let mut logs = saved_logs(folder);
     logs.push(current_log(folder));
     logs
-}
-
-/// The text of a log. Empty when it can't be read.
-pub fn read(path: &Path) -> String {
-    std::fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default()
 }
 
 /// Follows a log while the game writes it.
@@ -138,6 +147,10 @@ pub struct Tail {
 impl Tail {
     pub fn new(path: PathBuf) -> Self {
         Tail { path, offset: 0 }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     /// Leaves out everything written so far.
@@ -245,6 +258,12 @@ mod tests {
         std::fs::write(folder.join("logbackups").join("notes.txt"), "").unwrap();
         let names: Vec<_> = all_logs(&folder).iter().map(|p| p.file_name().unwrap().to_owned()).collect();
         assert_eq!(names, ["old.log", "Game.log"]);
+
+        let line = r#"<x> <SHUDEvent_OnNotification> Added notification "Received Blueprint: P4-AR Rifle: " [1]"#;
+        std::fs::write(folder.join("Game.log"), format!("a\r\n{line}\r\n{line}")).unwrap();
+        let mut scanner = Scanner::new(HashSet::new(), false);
+        assert_eq!(scanner.scan_file(&folder.join("Game.log")), blueprint("P4-AR Rifle", true));
+        assert!(scanner.scan_file(&folder.join("missing.log")).is_empty());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

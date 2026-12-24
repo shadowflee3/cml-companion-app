@@ -61,6 +61,10 @@ pub async fn wait(site: &Site, pair: &PairCode, cancel: &AtomicBool) -> Result<S
         let Ok((status, answer)) = site.poll_pairing(&pair.code, &pair.secret).await else {
             continue;
         };
+        // Closing the window while the site was answering counts too.
+        if cancel.load(Ordering::SeqCst) {
+            return Err("Pairing cancelled.".into());
+        }
         if let (true, Some(token)) = (answer["status"] == "paired", answer["token"].as_str()) {
             config::update(|c| {
                 c.site.clone_from(&site.address);

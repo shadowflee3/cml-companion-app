@@ -4,8 +4,9 @@
 #
 # A small stand-in for CML.tools runs on this PC, so nothing goes to the real site.
 param(
-    [Parameter(Mandatory)] [string] $Dist,
-    [string] $Screenshots = 'screenshots'
+    [string] $Dist = 'dist',
+    [string] $Screenshots = 'screenshots',
+    [switch] $StandIn
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -20,6 +21,49 @@ $RunList = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CMLCompanion'
 $RequestLog = Join-Path ([IO.Path]::GetTempPath()) 'cml-test-requests.txt'
 $Passphrase = 'only-a-test-passphrase'
+$FakeUpdate = 'not an app'
+
+# ---- The stand-in site. This script starts itself a second time with -StandIn to run it. ----
+
+function Start-StandIn {
+    $listener = [System.Net.HttpListener]::new()
+    $listener.Prefixes.Add("$Site/")
+    $listener.Start()
+    $polls = 0
+    while ($true) {
+        $context = $listener.GetContext()
+        $path = $context.Request.Url.AbsolutePath
+        $body = [IO.StreamReader]::new($context.Request.InputStream).ReadToEnd()
+        @{ path = $path; auth = $context.Request.Headers['Authorization']; body = $body } |
+            ConvertTo-Json -Compress | Add-Content $RequestLog
+        $answer = switch ($path) {
+            '/api/companion/pair/start' { @{ code = 'ABCD2345'; poll_secret = 's'; pair_url = "$Site/pair" } }
+            '/api/companion/pair/poll' {
+                $polls++
+                if ($polls -lt 2) { @{ status = 'pending' } }
+                else { @{ status = 'paired'; token = 'test-token'; handle = 'Tester'; sc_handle = 'Tester' } }
+            }
+            '/api/companion/config' {
+                @{ uploads_enabled = $true; sharing = $true; share_mode = 'always'; upload_interval_s = 5 }
+            }
+            '/api/companion/ingest' { @{ stored = 1; snapshot = $true } }
+            # An update whose signature is not CML's.
+            '/api/companion/latest' {
+                $file = [Text.Encoding]::ASCII.GetBytes($FakeUpdate)
+                $sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($file))
+                @{ version = '99.0.0'; size = $file.Length; sha256 = $sha; signature = '00' * 64; notes = '' }
+            }
+            '/api/companion/download' { $FakeUpdate }
+            default { @{} }
+        }
+        if ($answer -isnot [string]) { $answer = $answer | ConvertTo-Json -Compress }
+        $bytes = [Text.Encoding]::UTF8.GetBytes($answer)
+        $context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+        $context.Response.Close()
+    }
+}
+
+if ($StandIn) { Start-StandIn; return }
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace Native -Name Win -MemberDefinition @'
@@ -45,6 +89,7 @@ function Wait-For([scriptblock] $condition, [string] $what, [int] $seconds = 20)
         if ($result) { Write-Host "ok  $what"; return $result }
         Start-Sleep -Milliseconds 200
     }
+    Show-WindowText
     Save-Screenshot 'failure'
     throw "FAILED: $what (waited $seconds seconds)"
 }
@@ -59,7 +104,7 @@ function Save-Screenshot([string] $name) {
 }
 
 function Find-Window([string] $class) {
-    $window = [Native.Win]::FindWindowW($class, $null)
+    $window = [Native.Win]::FindWindowW($class, [NullString]::Value)
     if ($window -ne [IntPtr]::Zero) { $window }
 }
 
@@ -68,6 +113,13 @@ function Get-ControlText([IntPtr] $window, [int] $id) {
     # WM_GETTEXT
     [void] [Native.Win]::SendMessageW([Native.Win]::GetDlgItem($window, $id), 0x000D, [IntPtr] 1024, $text)
     $text.ToString()
+}
+
+# For the log of a failed run.
+function Show-WindowText {
+    $window = Find-Window 'CMLCompanionPanel'
+    if ($window) { 100..105 | ForEach-Object { Write-Host "    control ${_}: $(Get-ControlText $window $_)" } }
+    Get-Requests | Select-Object -Last 5 | ForEach-Object { Write-Host "    request: $($_.path)" }
 }
 
 function Push-Button([IntPtr] $window, [int] $id) {
@@ -90,7 +142,6 @@ function Use-Menu([string] $choose) {
         $text.ToString()
     }
     Save-Screenshot ("menu-" + ($choose -replace '\W+', '-').ToLower())
-    # Esc closes the menu. Otherwise the arrow keys walk over the lines that can be chosen.
     $key = { param($code) [void] [Native.Win]::PostMessageW($popup, 0x0100, [IntPtr] $code, [IntPtr]::Zero); Start-Sleep -Milliseconds 100 }
     if ($choose) {
         $target = 0..($lines.Count - 1) | Where-Object { $lines[$_] -like "$choose*" } | Select-Object -First 1
@@ -116,56 +167,17 @@ function Invoke-App([string[]] $arguments) {
     [pscustomobject] @{ Code = $p.ExitCode; Text = "$(Get-Content -Raw $out)$(Get-Content -Raw $err)" }
 }
 
-# ---- The stand-in site ----
-
 Remove-Item $RequestLog -ErrorAction SilentlyContinue
-$standIn = Start-Job -ArgumentList $Site, $RequestLog {
-    param($site, $log)
-    $listener = [System.Net.HttpListener]::new()
-    $listener.Prefixes.Add("$site/")
-    $listener.Start()
-    $polls = 0
-    while ($true) {
-        $context = $listener.GetContext()
-        $path = $context.Request.Url.AbsolutePath
-        $body = [IO.StreamReader]::new($context.Request.InputStream).ReadToEnd()
-        @{ path = $path; auth = $context.Request.Headers['Authorization']; body = $body } |
-            ConvertTo-Json -Compress | Add-Content $log
-        $answer = switch ($path) {
-            '/api/companion/pair/start' { @{ code = 'ABCD2345'; poll_secret = 's'; pair_url = "$site/pair" } }
-            '/api/companion/pair/poll' {
-                $polls++
-                if ($polls -lt 2) { @{ status = 'pending' } }
-                else { @{ status = 'paired'; token = 'test-token'; handle = 'Tester'; sc_handle = 'Tester' } }
-            }
-            '/api/companion/config' {
-                @{ uploads_enabled = $true; sharing = $true; share_mode = 'always'; upload_interval_s = 5 }
-            }
-            '/api/companion/ingest' { @{ stored = 1; snapshot = $true } }
-            # An update whose signature is not CML's.
-            '/api/companion/latest' {
-                $file = [Text.Encoding]::ASCII.GetBytes('not an app')
-                $sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($file))
-                @{ version = '99.0.0'; size = $file.Length; sha256 = $sha; signature = '00' * 64; notes = '' }
-            }
-            '/api/companion/download' { 'not an app' }
-            default { @{} }
-        }
-        if ($answer -isnot [string]) { $answer = $answer | ConvertTo-Json -Compress }
-        $bytes = [Text.Encoding]::UTF8.GetBytes($answer)
-        $context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
-        $context.Response.Close()
-    }
-}
-
+$server = Start-Process pwsh '-NoProfile', '-File', "`"$PSCommandPath`"", '-StandIn' -PassThru -NoNewWindow
 try {
+    [void] (Wait-For { Invoke-RestMethod "$Site/hello" -SkipHttpErrorCheck -ErrorAction SilentlyContinue; Test-Path $RequestLog } 'the stand-in site runs')
     New-Item -ItemType Directory -Force $Settings | Out-Null
     @{ site = $Site; token = $null; sc_handle = $null } | ConvertTo-Json | Set-Content $ConfigFile
 
     Write-Host "`nSetup"
     $setup = (Resolve-Path (Join-Path $Dist 'CML-Companion-Setup-*.exe')).Path
     $p = Start-Process $setup '/S' -Wait -PassThru
-    Assert ($p.ExitCode -eq 0) 'the setup file runs without admin rights or questions'
+    Assert ($p.ExitCode -eq 0) 'the setup file runs without questions'
     Assert (Test-Path $App) 'the app is installed for this user only'
     $same = (Get-FileHash $App).Hash -eq (Get-FileHash (Join-Path $Dist 'cml-companion.exe')).Hash
     Assert $same 'the installed app is the one that was built'
@@ -243,6 +255,16 @@ try {
     Assert (-not (Get-Requests | Where-Object path -eq '/api/companion/ingest')) 'nothing was uploaded up to here'
     [void] (Invoke-App 'quit')
 
+    $result = Invoke-App 'run', '--mock', 'Tester'
+    Assert ($result.Code -ne 0 -and $result.Text -match 'paused') 'the run command respects the pause too'
+    $result = Invoke-App 'status'
+    Assert ($result.Text -match 'Paused:\s+yes') 'status shows the pause'
+    Start-Process $App
+    [void] (Wait-For { Find-Window 'CMLCompanionTrayWindow' } 'the app starts once more')
+    [void] (Use-Menu 'Resume sharing')
+    [void] (Wait-For { -not (Get-Config).paused } 'Resume sharing is remembered')
+    [void] (Invoke-App 'quit')
+
     Write-Host "`nA test flight"
     $result = Invoke-App 'run', '--mock', 'Tester'
     Assert ($result.Code -eq 0 -and $result.Text -match 'Test flight finished') 'it runs to the end'
@@ -252,7 +274,10 @@ try {
     Assert (-not ("$($uploads.body)" -match 'uec|crime|Orison')) 'without aUEC, CrimeStat or location'
 
     Write-Host "`nUnpair and remove"
+    Start-Process $App
+    [void] (Wait-For { Find-Window 'CMLCompanionTrayWindow' } 'the app runs')
     $result = Invoke-App 'unpair'
+    Assert (-not (Get-AppProcess)) 'unpair closes the running copy, which has the token in memory'
     Assert ($result.Code -eq 0 -and -not (Get-Config).token -and -not (Test-Path $secret)) 'unpair deletes the secrets'
     # The uninstaller copies itself and returns at once, unless it is told where it is.
     Start-Process (Join-Path $InstallFolder 'Uninstall.exe') "/S _?=$InstallFolder" -Wait
@@ -261,6 +286,5 @@ try {
     Write-Host "`nAll good."
 } finally {
     Get-AppProcess | Stop-Process -Force
-    Stop-Job $standIn
-    Receive-Job $standIn
+    $server | Stop-Process -Force
 }
