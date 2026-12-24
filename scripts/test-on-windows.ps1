@@ -124,8 +124,13 @@ function Show-WindowText {
 }
 
 function Push-Button([IntPtr] $window, [int] $id) {
+    # The window can be there a moment before its buttons are.
+    $button = Wait-For {
+        $control = [Native.Win]::GetDlgItem($window, $id)
+        if ($control -ne [IntPtr]::Zero) { $control }
+    } "the window has button $id"
     # BM_CLICK
-    [void] [Native.Win]::PostMessageW([Native.Win]::GetDlgItem($window, $id), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    [void] [Native.Win]::PostMessageW($button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
 }
 
 # Opens the tray menu, gives its lines, and chooses the one that starts with $choose.
