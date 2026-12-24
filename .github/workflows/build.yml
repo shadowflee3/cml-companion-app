@@ -1,0 +1,30 @@
+# Tests the app and builds the Windows files from this source. The last step prints their SHA-256, so anyone can compare
+# it with a download. Nothing is signed or published here, and no secrets are used.
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler nsis gcc-mingw-w64-x86-64
+      - name: Tool versions
+        run: rustc --version && dpkg-query -W protobuf-compiler nsis gcc-mingw-w64-x86-64 mingw-w64-x86-64-dev binutils-mingw-w64-x86-64
+      - name: Test
+        run: cargo test --locked
+      - name: Build for Windows and print SHA-256
+        run: scripts/build-windows.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cml-companion-windows
+          path: dist/

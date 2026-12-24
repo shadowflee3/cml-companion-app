@@ -1,0 +1,60 @@
+[package]
+name = "cml-companion"
+version = "0.5.2"
+edition = "2021"
+description = "CML Companion: reads Star Citizen's official game telemetry on your PC and, with your opt-in, sends it to CML.tools. On Windows it runs in the system tray."
+license = "MIT"
+repository = "https://github.com/shadowflee3/cml-companion-app"
+publish = false
+
+[dependencies]
+sc-telemetry-client = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4" }
+sc-telemetry-proto = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4" }
+sc-telemetry-mock = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4", optional = true }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "signal"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "5"
+prost-reflect = { version = "0.16", features = ["serde"] }
+prost = "0.14"
+sha2 = "0.10"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+
+[build-dependencies]
+serde_json = "1"
+
+[target.'cfg(not(windows))'.dependencies]
+rpassword = "7"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+# Only for the run-loop test's tiny local HTTP server.
+tokio = { version = "1", features = ["net", "io-util"] }
+
+[features]
+default = ["mock"]
+# Lets `cml-companion run --mock` replay CIG's sample frames without the game, for testing.
+mock = ["dep:sc-telemetry-mock"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
