@@ -1,5 +1,7 @@
 # CML Companion
 
+[![Build](https://github.com/shadowflee3/cml-companion-app/actions/workflows/build.yml/badge.svg)](https://github.com/shadowflee3/cml-companion-app/actions/workflows/build.yml)
+
 CML Companion is a small Windows app for members of CML, a Star Citizen org. It reads the game data that Star Citizen
 offers on your own PC and, if you say yes, sends it to [cml.tools](https://cml.tools). The org uses it during ops to see
 who is flying what, whose ship is damaged and who needs a rescue.
@@ -22,12 +24,14 @@ It doesn't read the game's memory, control the game, or ask for your RSI passwor
 
 ## What it sends, and when
 
-Everything goes to `https://cml.tools` and nowhere else. [PRIVACY.md](PRIVACY.md) lists it all.
+Everything goes to `https://cml.tools` and nowhere else. [PRIVACY.md](PRIVACY.md) lists it all, and
+[docs/telemetry-fields.txt](docs/telemetry-fields.txt) goes through the game's data field by field.
 
 | What | When |
 |---|---|
 | A pairing request with your PC's name and the app version | When you open the pairing window |
-| Your ship, seat, hull, shields, fuel, weapons, flight data, and whether you are alive, downed or dead | Only while sharing is on |
+| A request for your sharing settings, with this PC's token | Every 20 to 60 seconds once you are paired |
+| Your in-game handle, ship, seat, hull, shields, fuel, weapons, flight data, and whether you are alive, downed or dead | Only while sharing is on |
 | Where you are, your contract, and your game server | Only if you also tick location |
 | Health, oxygen and other body readings | Only if you also tick health |
 | Blueprint names from `Game.log` | Only if you turn on blueprint import |
@@ -51,8 +55,8 @@ across players. cml.tools shows you this risk on the pairing page, before you ti
 
 ## Updates
 
-The app installs its own updates while Star Citizen isn't connected. An update must come from cml.tools and carry a
-signature made with CML's private key. That key isn't on the website and isn't in this repository.
+The app installs its own updates while Star Citizen isn't connected. An update must come from the site you paired with and
+carry a signature made with CML's private key. That key isn't on the website and isn't in this repository.
 
 To decide for yourself, right-click the tray icon and untick **Install updates automatically**.
 
@@ -66,7 +70,7 @@ it.
 1. On your PC, open PowerShell and get the fingerprint of the file you have:
    `Get-FileHash .\cml-companion.exe`
 2. Build that version yourself, as described below, or open the **Build** run for that version under **Actions**. Both
-   print the fingerprint of `cml-companion.exe`.
+   print the fingerprint (SHA-256) of `cml-companion.exe`.
 3. If the two match, your file was made from this code.
 
 The match needs the same tools: Ubuntu 24.04 and its MinGW-w64 packages. If Ubuntu updates those, the fingerprint can
@@ -83,28 +87,41 @@ sudo apt-get install protobuf-compiler gcc-mingw-w64-x86-64 nsis
 scripts/build-windows.sh
 ```
 
-The app and the setup file are then in `dist/`. To run the tests:
-
-```
-cargo test --locked
-```
-
-The build downloads CIG's Star Citizen SDK from [their GitHub](https://github.com/cig-oss/starcitizen-sdk). No SDK code is
+The app and the setup file are then in `dist/`. The build downloads CIG's Star Citizen SDK from [their GitHub](https://github.com/cig-oss/starcitizen-sdk). No SDK code is
 copied into this repository.
 
 An app you built yourself also installs CML's official updates. Turn automatic updates off to keep your own build.
 
-## Where to look in the code
+## Check the code
+
+Start with these:
 
 | File | What it does |
 |---|---|
-| `src/main.rs` | Pairing, and the main loop. `may_send` decides if anything may be sent; `upload` is the only place that sends telemetry |
-| `src/full.rs` | Removes private fields from the game data before it is sent |
-| `src/track.rs` | Turns game data into events and a status |
-| `src/gamelog.rs`, `src/kills.rs` | Read blueprint and death lines from `Game.log` |
-| `src/update.rs` | Checks and installs updates |
-| `src/secret.rs` | Saves the game passphrase, encrypted by Windows |
-| `src/tray.rs` | The tray icon, menu and windows |
+| `src/settings.rs` | `may_send` decides whether anything may be sent |
+| `src/session/mod.rs` | The main loop. `upload` is the only function that sends telemetry |
+| `src/privacy.rs` | Takes private fields out of the game's data |
+| `src/tracker.rs`, `src/snapshot.rs` | Turn the game's data into events and a status |
+| `src/gamelog.rs`, `src/kills.rs`, `src/blueprints.rs` | Read blueprint and death lines from `Game.log` |
+| `src/site.rs`, `src/pairing.rs` | Every request to the site, apart from updates |
+| `src/update.rs`, `src/tray/updates.rs` | Check and install updates |
+| `src/address.rs` | Which addresses the app may talk to |
+| `src/secret.rs`, `src/config.rs` | What is saved on your PC |
+| `src/tray/` | The tray icon, its menu and the two windows |
+
+To see what the app would send, without the game and without sending it:
+
+```
+cargo run -- mock-payloads
+```
+
+That prints the uploads of a scripted test flight with everything switched on.
+
+`scripts/check.sh` runs the formatting check, the lints and the tests. GitHub does the same after every change. It also
+sets the finished app up on Windows and uses it against a stand-in for cml.tools (`scripts/test-on-windows.ps1`).
+
+The tests use a stand-in for the game too. Star Citizen itself can't run there, so how the app works with the real game is
+only tested by hand.
 
 ## Questions and problems
 

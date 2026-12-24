@@ -3,14 +3,16 @@
 This page describes the app in this repository. It also says what cml.tools does with the data, as of December 2026. The
 website's code isn't in this repository.
 
+[docs/telemetry-fields.txt](docs/telemetry-fields.txt) lists every field that the game offers, and when it is sent.
+
 Everything goes to `https://cml.tools`. The app has no ads, no analytics and no other server.
 
 ## Always
 
 | When | What is sent |
 |---|---|
-| The pairing window opens | PC name (`COMPUTERNAME`, up to 64 characters) and app version. After that, the pairing code every 3 seconds until you finish or close it |
-| Paired and running | A request for your settings, every 20 to 60 seconds, with this PC's token and the app version |
+| The pairing window opens | PC name (`COMPUTERNAME`, up to 64 characters) and app version. After that, the pairing code and a one-time secret every 3 seconds, for up to 10 minutes |
+| Paired and running, also while paused | A request for your settings, every 20 to 60 seconds, with this PC's token and the app version |
 | 20 seconds after start, then every 6 hours | A request for the newest app version. While an update waits for the game to close, every 5 minutes |
 
 Like any website, cml.tools also sees your IP address.
@@ -54,18 +56,17 @@ The game doesn't give the app your exact position.
 These are off until you turn them on.
 
 - **Blueprint import:** the names of blueprints in `Game.log` and in the `logbackups` folder. To recognise them, the app
-  first gets the site's list of blueprints. This doesn't depend on
-  telemetry sharing. **Pause sharing** stops the automatic import; **Import blueprints from game log now** still works,
-  because you press it yourself.
+  first gets the site's list of blueprints. This doesn't depend on telemetry sharing. **Pause sharing** stops the
+  automatic import; **Import blueprints from game log now** still works, because you press it yourself.
 - **Kill feed:** for deaths your game saw while the app was sharing: the time, who died, who killed them, the weapon and
   the damage type. The place only goes with location on. **This includes the names of other players.**
 
 ## Never
 
-- Your aUEC balance and CrimeStat. `src/full.rs` removes them before anything is sent.
+- Your aUEC balance and CrimeStat. `src/privacy.rs` removes them before anything is sent.
 - The game's telemetry passphrase.
 - Any other line of `Game.log`.
-- New fields that CIG adds to the game later. The app drops anything it doesn't know.
+- New fields that CIG adds to the game later. The app only knows the fields of the SDK version it was built with.
 
 ## What stays on your PC
 
@@ -83,7 +84,9 @@ In `%APPDATA%\CML Companion`:
 
 ## On cml.tools
 
-- **Signed-in members with access** can see ships, seats, hull, shields, fuel, state and flight hours.
+- **Signed-in members with access** can see ships, seats, hull, shields, fuel, state, flight hours and who killed whom.
 - **Op leads and org admins only** can see location and health.
+- **Rescue alerts** are off unless an org admin turns them on. During an op, the site then posts to a channel on the org's
+  Discord when a member goes down, dies or has low hull: the member's name, their ship and the op.
 - Events are kept for 1 year and status history for 30 days. Of the full game data, only the newest is kept.
 - **My profile** can delete all your telemetry.

@@ -16,3 +16,6 @@ The first version with public code. It fixes what a review of the code found.
 - Downloads of updates stop as soon as they are bigger than listed.
 - The setup file includes the licences.
 - The same source now always builds the same file.
+- The app keeps working when the game restarts. Before, it could ignore the new game until you restarted the app too.
+- Seat changes, deaths and the like that happen during a slow upload are no longer missed.
+- `cml-companion status` shows each setting on its own line, and an unknown command is an error.
