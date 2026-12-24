@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Windows app, in such a way that the same source always gives the same files.
 # Needs Ubuntu 24.04 with rustup, protobuf-compiler, gcc-mingw-w64-x86-64 and nsis.
-# Makes dist/cml-companion.exe, dist/CML-Companion-Setup-<version>.exe and dist/SHA256SUMS.
+# Makes dist/cml-companion.exe, dist/CML-Companion-Setup-<version>.exe and dist/SHA256SUMS.txt.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -31,4 +31,4 @@ cp -r dist/cml-companion.exe LICENSE THIRD-PARTY-NOTICES.txt licenses "$work/set
 find "$work/setup" -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
 makensis -V2 -DVERSION="$version" -DFILES="$work/setup" -DICON="$work/app.ico" \
   -DOUT="$root/dist/CML-Companion-Setup-$version.exe" installer/cml-companion.nsi
-(cd dist && sha256sum ./*.exe | tee SHA256SUMS)
+(cd dist && sha256sum -- *.exe | tee SHA256SUMS.txt)
