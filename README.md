@@ -11,70 +11,96 @@ The code is here so that you, or someone you trust, can check what the app does 
 This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud
 Imperium Games.
 
+## Set it up
+
+1. Get `CML-Companion-Setup-<version>.exe` from [Releases](https://github.com/shadowflee3/cml-companion-app/releases)
+   and run it. It installs for your Windows account only and needs no admin rights.
+2. In Star Citizen, open **Options > Comms, FOIP, VR & Head Tracking** and turn on **Game Telemetry**.
+3. The app shows a code. Open [cml.tools/pair](https://cml.tools/pair), sign in with Discord, read what is shared, and
+   type the code.
+4. Copy **Game Telemetry Passphrase** from the same options page into the app. The game makes this password so that only
+   the apps you choose can read its data. The app never sends it anywhere but to the game.
+
+The app then sits in the tray, next to the clock. Right-click its icon for everything else.
+
 ## What it reads on your PC
 
-- **Star Citizen's Game Telemetry.** This is an official feature that you turn on in the game's options. The app connects
-  to it at `127.0.0.1`, which means "this PC only".
-- **`Game.log`**, a text file the game writes. The app looks for it in the usual Star Citizen folders. It only reads what
-  is in it if you turned on blueprint import or the kill feed.
+- **Star Citizen's Game Telemetry.** This is an official feature that you turn on in the game's options. The app
+  connects to it at `127.0.0.1`, which means "this PC only".
+- **`Game.log`**, a text file the game writes, and the older logs next to it. The app checks where they are, but only
+  opens them if you turn on blueprint import or the kill feed.
 - **Your PC's name**, so you can tell your PCs apart on your profile.
 - **Its own settings**, in `%APPDATA%\CML Companion`.
 
-It doesn't read the game's memory, control the game, or ask for your RSI password.
+It doesn't read the game's memory, control the game, or ask for your RSI password. (When it connects, CIG's SDK also
+asks the game which actions an app may trigger. This app never triggers one.)
 
 ## What it sends, and when
 
-Everything goes to `https://cml.tools` and nowhere else. [PRIVACY.md](PRIVACY.md) lists it all, and
-[docs/telemetry-fields.txt](docs/telemetry-fields.txt) goes through the game's data field by field.
+Everything goes to `https://cml.tools`, unless you choose another site yourself with `cml-companion pair --site`.
+[PRIVACY.md](PRIVACY.md) lists it all, and [docs/telemetry-fields.txt](docs/telemetry-fields.txt) goes through the
+game's data field by field.
 
 | What | When |
 |---|---|
-| A pairing request with your PC's name and the app version | When you open the pairing window |
-| A request for your sharing settings, with this PC's token | Every 20 to 60 seconds once you are paired |
-| Your in-game handle, ship, seat, hull, shields, fuel, weapons, flight data, and whether you are alive, downed or dead | Only while sharing is on |
+| A pairing request with your PC's name and the app version | When the pairing window opens. It opens by itself if you start the app before you have paired |
+| A request for your sharing settings, with this PC's token (a key that lets this PC send data as you) | Every 20 to 60 seconds, once you are paired and have entered the passphrase. Also while paused |
+| Your in-game handle, ship, seat, hull, shields, fuel, weapons, flight data, and whether you are alive, downed or dead. With the game's own "Debug Info" option on, also frame rate and ping | Only while sharing is on |
 | Where you are, your contract, and your game server | Only if you also tick location |
 | Health, oxygen and other body readings | Only if you also tick health |
 | Blueprint names from `Game.log` | Only if you turn on blueprint import |
-| Who killed whom, with the weapon, from `Game.log`. This includes other players' names | Only if you turn on the kill feed |
-| A check for a new app version | 20 seconds after it starts, then every 6 hours |
+| Who killed whom, with the weapon, from `Game.log`. This includes other players' names | Only while sharing is on, and only if you also turn on the kill feed |
+| A check for a new app version | 20 seconds after the app starts, then every 6 hours. Every 5 minutes after a failed check, or while an update waits |
 
 Your aUEC balance and CrimeStat never leave your PC. Neither does the game's telemetry passphrase.
 
 Sharing can be "only during ops" or "whenever I play". You choose on cml.tools.
 
-**Before you agree:** CIG's developer licence says that telemetry should stay on the player's PC and should not be pooled
-across players. cml.tools shows you this risk on the pairing page, before you tick the box.
+**Before you agree:** CIG's [developer terms](licenses/STAR-CITIZEN-DEVELOPER-TERMS.txt), section 5, tell apps to keep
+telemetry on the player's own PC unless CIG's documentation allows a transfer, and not to pool it across players. An org
+board like this one does pool it. CIG could object to that. The pairing page on cml.tools tells you about this risk
+before you tick the box.
 
 ## How to stop it
 
-- **For now:** right-click the tray icon and choose **Pause sharing**. It stays paused after a restart.
-- **For good:** choose **Unpair this PC** in the same menu. This also deletes the saved passphrase.
+- **For now:** right-click the tray icon and choose **Pause sharing**. It stays paused after a restart, and nothing from
+  the paused time is sent later. (Blueprint import has its own switch and goes on when you resume.)
+- **For good:** choose **Unpair this PC** in the same menu. This deletes the token and the saved passphrase from your
+  PC. Then remove the PC on **My profile** too, so that the token stops working on the site.
 - **On the site:** **My profile** on cml.tools can turn sharing off, remove a PC, and delete all your telemetry. The app
-  notices a change on the site within about a minute.
-- **Remove the app:** use Windows **Settings > Apps**. The uninstaller asks if your settings should go too.
+  notices a change within about a minute. If it can't read your settings for 90 seconds, it stops sending until it can.
+- **Remove the app:** use Windows **Settings > Apps**. The uninstaller asks if your settings should go too. If you only
+  have the `.exe`, quit the app and delete the file.
 
 ## Updates
 
-The app installs its own updates while Star Citizen isn't connected. An update must come from the site you paired with and
-carry a signature made with CML's private key. That key isn't on the website and isn't in this repository.
+The app installs its own updates while it isn't connected to Star Citizen. An update must come from the site you paired
+with and carry a signature made with CML's private key. That key isn't on the website and isn't in this repository.
 
-To decide for yourself, right-click the tray icon and untick **Install updates automatically**.
+To decide for yourself, right-click the tray icon and untick **Install updates automatically**. The app then only tells
+you when there is a new version.
 
 ## Check that your download matches this code
 
-**Version 0.5.1 and older** were built before this repository existed, from slightly older code. They can't be matched to
-it.
+**Version 0.5.1 and older** were built before this repository existed, from slightly older code. They can't be matched
+to it.
 
 **From version 0.5.2**, the build gives the same file every time, so anyone can compare:
 
-1. On your PC, open PowerShell and get the fingerprint of the file you have:
-   `Get-FileHash .\cml-companion.exe`
-2. Build that version yourself, as described below, or open the **Build** run for that version under **Actions**. Both
-   print the fingerprint (SHA-256) of `cml-companion.exe`.
-3. If the two match, your file was made from this code.
+1. On your PC, open PowerShell and get the fingerprint (SHA-256) of the app you have:
 
-The match needs the same tools: Ubuntu 24.04 and its MinGW-w64 packages. If Ubuntu updates those, the fingerprint can
-change even though the code didn't.
+   ```
+   Get-FileHash "$env:LOCALAPPDATA\Programs\CML Companion\cml-companion.exe"
+   ```
+
+2. Compare it with `SHA256SUMS.txt` under that version in
+   [Releases](https://github.com/shadowflee3/cml-companion-app/releases). Capital and small letters don't matter.
+3. That only shows that you have the released file. To see that the released file was made from this code, build that
+   version yourself, as described below. Or look at the **Build** run of that version under **Actions**, where GitHub
+   built it and printed the same fingerprints.
+
+The match needs the same tools: Ubuntu 24.04 with its `mingw-w64`, `protobuf-compiler` and `nsis` packages. If Ubuntu
+updates those, the fingerprint can change even though the code didn't.
 
 Windows may say that the publisher is unknown. The app doesn't have a paid Microsoft code-signing certificate.
 
@@ -87,8 +113,9 @@ sudo apt-get install protobuf-compiler gcc-mingw-w64-x86-64 nsis
 scripts/build-windows.sh
 ```
 
-The app and the setup file are then in `dist/`. The build downloads CIG's Star Citizen SDK from [their GitHub](https://github.com/cig-oss/starcitizen-sdk). No SDK code is
-copied into this repository.
+The app and the setup file are then in `dist/`. The build works in `/tmp/cml-companion-build`, and empties that folder
+and `dist/` first. It downloads CIG's Star Citizen SDK from [their GitHub](https://github.com/cig-oss/starcitizen-sdk).
+No SDK code is copied into this repository.
 
 An app you built yourself also installs CML's official updates. Turn automatic updates off to keep your own build.
 
@@ -98,8 +125,8 @@ Start with these:
 
 | File | What it does |
 |---|---|
-| `src/settings.rs` | `may_send` decides whether anything may be sent |
-| `src/session/mod.rs` | The main loop. `upload` is the only function that sends telemetry |
+| `src/settings.rs` | `may_send` says whether your settings on the site allow telemetry |
+| `src/session/mod.rs` | The main loop. `may_send` adds the pause. `upload` is the only function that sends telemetry |
 | `src/privacy.rs` | Takes private fields out of the game's data |
 | `src/tracker.rs`, `src/snapshot.rs` | Turn the game's data into events and a status |
 | `src/gamelog.rs`, `src/kills.rs`, `src/blueprints.rs` | Read blueprint and death lines from `Game.log` |
@@ -115,18 +142,22 @@ To see what the app would send, without the game and without sending it:
 cargo run -- mock-payloads
 ```
 
-That prints the uploads of a scripted test flight with everything switched on.
+That prints the telemetry of a scripted test flight, with location and health on. It doesn't show the kill feed or the
+blueprint import: for those, see `event` in `src/kills.rs` and `add_blueprints` in `src/site.rs`.
 
-`scripts/check.sh` runs the formatting check, the lints and the tests. GitHub does the same after every change. It also
-sets the finished app up on Windows and uses it against a stand-in for cml.tools (`scripts/test-on-windows.ps1`).
+`scripts/check.sh` runs the formatting check, the lints, the tests and a check of the licence list. GitHub does the same
+after every change. It also sets the finished app up on Windows and uses it against a stand-in for cml.tools
+(`scripts/test-on-windows.ps1`).
 
-The tests use a stand-in for the game too. Star Citizen itself can't run there, so how the app works with the real game is
-only tested by hand.
+The tests use a stand-in for the game too. Star Citizen itself can't run there, so how the app works with the real game
+is only tested by hand.
 
 ## Questions and problems
 
-Open an issue here for a bug or a privacy question. For a security problem, see [SECURITY.md](SECURITY.md) and please
-don't post it publicly.
+Open an [issue](https://github.com/shadowflee3/cml-companion-app/issues) for a bug, or for any question about the code
+or your data. Issues are public, so leave out anything personal. For a private question, use the contact at the end of
+[cml.tools/legal](https://cml.tools/legal). For a security problem, see [SECURITY.md](SECURITY.md) and please don't post
+it publicly.
 
 ## Licence
 

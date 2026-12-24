@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes THIRD-PARTY-NOTICES.txt: the packages inside the Windows app, and their licence texts.
+"""Writes THIRD-PARTY-NOTICES.txt: the packages the Windows app is built from, and their licence texts.
 
 Usage: scripts/third-party-notices.py            writes the file
        scripts/third-party-notices.py --check    only says whether it is up to date
@@ -27,8 +27,8 @@ CIG's Star Citizen SDK has its own licence, in licenses/STAR-CITIZEN-DEVELOPER-T
 """
 
 
-def packages_in_the_app():
-    """The packages that Cargo links into the app, without the ones only used for tests or while building."""
+def packages_of_the_app():
+    """The packages the app depends on, without the ones only used for tests or by build.rs."""
     command = ["cargo", "metadata", "--format-version=1", "--locked", "--filter-platform", TARGET]
     data = json.loads(subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True).stdout)
     packages = {package["id"]: package for package in data["packages"]}
@@ -50,7 +50,7 @@ def licence_files(package):
 
 def notices():
     listing, texts, without = [], {}, []
-    for package in packages_in_the_app():
+    for package in packages_of_the_app():
         name = f"{package['name']} {package['version']}"
         listing.append(f"- {name}: {package['license']} - {package['repository']}")
         files = licence_files(package)
