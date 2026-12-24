@@ -2,7 +2,7 @@
 # GitHub runs it after each build. It uses a stand-in for the game and for cml.tools (examples/stand_in.rs) and replaces
 # the app's settings, so don't run it on a PC where you use the app.
 param(
-    [string] $App = 'cml-companion-windows\cml-companion.exe',
+    [string] $Exe = 'cml-companion-windows\cml-companion.exe',
     [string] $StandIn = 'windows-tests\stand_in.exe',
     [int] $Seconds = 30
 )
@@ -12,7 +12,7 @@ $Site = 'http://127.0.0.1:38124'
 $Settings = Join-Path $env:APPDATA 'CML Companion'
 $Folder = Join-Path ([IO.Path]::GetTempPath()) 'cml-measure'
 $Log = Join-Path $Folder 'stand-in.txt'
-$App = (Resolve-Path $App).Path
+$Exe = (Resolve-Path $Exe).Path
 $Cores = [Environment]::ProcessorCount
 
 function Get-Uploads { @(Get-Content $Log -ErrorAction SilentlyContinue | Where-Object { $_ -like 'Uploads:*' }).Count }
@@ -26,7 +26,7 @@ function Start-App([string] $token = 'on', [bool] $paused = $false, [string] $lo
     $text = [Text.Encoding]::UTF8.GetBytes('a-test-passphrase')
     $secret = [Security.Cryptography.ProtectedData]::Protect($text, $null, 'CurrentUser')
     [IO.File]::WriteAllBytes((Join-Path $Settings 'passphrase.bin'), $secret)
-    Start-Process $App -PassThru
+    Start-Process $Exe -PassThru
 }
 
 function Measure-App([string] $what, $app, [int] $seconds) {
@@ -53,7 +53,7 @@ function Measure-App([string] $what, $app, [int] $seconds) {
     }
 }
 
-function Stop-App { Start-Process $App 'quit' -Wait }
+function Stop-App { Start-Process $Exe 'quit' -Wait }
 
 Remove-Item $Folder -Recurse -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $Folder | Out-Null
