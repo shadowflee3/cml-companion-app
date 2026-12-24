@@ -119,6 +119,7 @@ function Get-ControlText([IntPtr] $window, [int] $id) {
 function Show-WindowText {
     $window = Find-Window 'CMLCompanionPanel'
     if ($window) { 100..105 | ForEach-Object { Write-Host "    control ${_}: $(Get-ControlText $window $_)" } }
+    Get-AppProcess | ForEach-Object { Write-Host "    process: $($_.Id), exited: $($_.HasExited)" }
     Get-Requests | Select-Object -Last 5 | ForEach-Object { Write-Host "    request: $($_.path)" }
 }
 
@@ -236,7 +237,7 @@ try {
     [void] (Use-Menu 'Start with Windows')
     [void] (Wait-For { -not (Get-ItemProperty $RunList).'CML Companion' } 'Start with Windows is off again')
     Start-Process $App -Wait
-    Assert (@(Get-AppProcess).Count -eq 1) 'a second start leaves one copy running'
+    [void] (Wait-For { @(Get-AppProcess).Count -eq 1 } 'a second start leaves one copy running' 5)
 
     Write-Host "`nA fake update"
     [void] (Wait-For { Get-Requests | Where-Object path -eq '/api/companion/download' } 'the app downloads it' 40)

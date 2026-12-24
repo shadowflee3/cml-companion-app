@@ -48,7 +48,7 @@ fn items() -> Vec<Item> {
     let mut items = vec![Item::Text(format!("CML Companion {VERSION}"))];
     items.extend(icon::status_lines().into_iter().map(Item::Text));
     let shared = shared();
-    if is_paired && !shared.last_line.is_empty() {
+    if is_paired && !paused && !shared.last_line.is_empty() {
         items.push(Item::Text(shorten(&shared.last_line, MAX_LINE)));
     }
     items.push(Item::Separator);

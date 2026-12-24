@@ -167,8 +167,12 @@ pub fn status_lines() -> Vec<String> {
     }
     match (&shared.settings, &shared.settings_error) {
         (Some(settings), _) => {
-            lines.push(format!("Uploads {} on server", if settings.uploads_enabled { "on" } else { "off" }));
-            lines.push(sharing_line(settings).into());
+            if !settings.uploads_enabled {
+                lines.push("Uploads are switched off on the server".into());
+            }
+            if !paused {
+                lines.push(sharing_line(settings).into());
+            }
         }
         (None, Some(error)) => lines.push(format!("CML.tools: {}", shorten(&error.to_string(), 60))),
         (None, None) => lines.push("CML.tools settings not read yet".into()),
