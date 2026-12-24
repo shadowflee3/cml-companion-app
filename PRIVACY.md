@@ -96,8 +96,9 @@ make the token useless there as well, remove this PC on **My profile**.
 
 ## On cml.tools
 
-- **Org members** can see ships, seats, hull, shields, fuel, state, flight hours and who killed whom. The site checks
-  that you are in the org's Discord server.
+- **Org members** can see ships, seats, hull, shields, fuel, state, flight hours and who killed whom. The org's admins
+  choose which Discord role a member needs for that. You can use the app without that role, but you won't see other
+  members' data.
 - **Op leads and org admins only** can see location, contract, game server and health.
 - **Only you** see the names of your PCs on My profile. Like everything on the site, they are stored in its database,
   which its admin can read.

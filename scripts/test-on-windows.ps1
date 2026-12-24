@@ -253,7 +253,8 @@ try {
 
     Write-Host "`nRestart"
     $result = Invoke-App 'quit'
-    Assert ($result.Code -eq 0 -and -not (Get-AppProcess)) 'quit closes the running copy'
+    Assert ($result.Code -eq 0) 'quit says that it worked'
+    [void] (Wait-For { -not (Get-AppProcess) } 'the running copy is gone' 5)
     Start-Process $App
     $lines = Wait-For { if (Find-Window 'CMLCompanionTrayWindow') { Use-Menu '' } } 'the app starts again'
     Assert ($lines -contains 'Waiting for game') 'it uses the saved passphrase'
@@ -283,7 +284,7 @@ try {
     Start-Process $App
     [void] (Wait-For { Find-Window 'CMLCompanionTrayWindow' } 'the app runs')
     $result = Invoke-App 'unpair'
-    Assert (-not (Get-AppProcess)) 'unpair closes the running copy, which has the token in memory'
+    [void] (Wait-For { -not (Get-AppProcess) } 'unpair closes the running copy, which has the token in memory' 5)
     Assert ($result.Code -eq 0 -and -not (Get-Config).token -and -not (Test-Path $secret)) 'unpair deletes the secrets'
     # The uninstaller copies itself and returns at once, unless it is told where it is.
     Start-Process (Join-Path $InstallFolder 'Uninstall.exe') "/S _?=$InstallFolder" -Wait
