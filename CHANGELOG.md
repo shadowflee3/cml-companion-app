@@ -4,8 +4,8 @@
 
 The first version with public code. It fixes what a review of the code found.
 
-- With sharing off, with no op live, or with uploads off, the app now sends no telemetry at all. Before, it still sent it
-  and cml.tools threw it away.
+- With sharing off, with no op live, or with uploads off, the app now sends no telemetry at all. Before, it still sent
+  it and cml.tools threw it away.
 - **Pause sharing** stays on after a restart. Before, a restart or an automatic update started sharing again.
 - The kill feed only sends deaths from after sharing starts. Before, it began with everything in the current `Game.log`.
 - When you turn location off, places that were waiting to be sent are dropped.
@@ -15,4 +15,25 @@ The first version with public code. It fixes what a review of the code found.
 - The passphrase can only be sent to an address on this PC.
 - Downloads of updates stop as soon as they are bigger than listed.
 - The setup file includes the licences.
-- The same source now always builds the same file.
+- The same source and the same tools now always build the same file.
+
+Later reviews of the code led to these changes:
+
+- When the game closes, the app stops sending. Before, it could keep sending the last status until you quit it.
+- If the app can't read your settings from the site for 90 seconds, it stops sending until it can.
+- A pause also counts when it is over before a slow upload ends. `cml-companion run` respects the pause too.
+- When you turn the kill feed off, deaths that were waiting to be sent are dropped.
+- The app keeps working when the game restarts. Before, it could ignore the new game until you restarted the app too.
+- Events are kept during a slow upload and while the site restarts, and a long queue is sent in parts.
+- An automatic update checks again, after its download, that the app isn't connected to the game.
+- `Game.log` is looked for each time the game connects, not only when the app starts. With several copies of the game,
+  the app follows the one played last.
+- A crash can't damage the settings file any more. If the file can't be read for a moment, the app acts as if sharing is
+  paused and automatic updates are off.
+- `cml-companion unpair` closes the tray app, which still held the token. `cml-companion run` and the tray app no longer
+  run at the same time.
+- Hours in a ship also count when you start the app, or resume sharing, while you already sit in it.
+- Blueprint import reads each old game log once, at low priority, and beside the uploads. Before, it read all of them
+  again each time the game connected, at full speed, while the game was loading.
+- The threads that read telemetry and upload have a lower priority than the game.
+- `cml-companion status` shows each setting on its own line, and an unknown command is an error.

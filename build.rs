@@ -1,61 +1,19 @@
-//! For Windows builds: puts the app icon, version info and a manifest (modern controls, DPI aware)
-//! into the .exe. Uses windres from mingw (x86_64-w64-mingw32-windres or windres, or $WINDRES).
-//! If no windres is found the build still works, just without the .exe icon.
+//! Runs before the app is built.
 //!
-//! For every build: makes telemetry.desc (the compiled form of CIG's telemetry schema, used by src/full.rs) from the
-//! .proto files of the exact SDK version pinned in Cargo.lock, so no file from CIG's SDK has to be in this repository.
+//! Always: makes telemetry.desc, the compiled form of CIG's telemetry schema that src/privacy.rs uses. It comes from
+//! the .proto files of the exact SDK version pinned in Cargo.lock, so this repository holds no file of CIG's SDK.
+//!
+//! For Windows: puts the icon, the version information and a manifest (modern controls, sharp text on large screens, no
+//! admin rights) into the .exe, with windres from MinGW-w64.
 
-use std::path::Path;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 include!("src/icon_draw.rs");
 
-fn ico(sizes: &[u32]) -> Vec<u8> {
-    let images: Vec<Vec<u8>> = sizes
-        .iter()
-        .map(|&s| {
-            let rgba = draw_icon(s, ACCENT_ON);
-            let mut b = Vec::new();
-            // BITMAPINFOHEADER; height is doubled (colour rows + mask rows).
-            for v in [40u32, s, s * 2] {
-                b.extend_from_slice(&v.to_le_bytes());
-            }
-            b.extend_from_slice(&1u16.to_le_bytes());
-            b.extend_from_slice(&32u16.to_le_bytes());
-            for _ in 0..6 {
-                b.extend_from_slice(&0u32.to_le_bytes());
-            }
-            // BGRA, bottom row first.
-            for y in (0..s).rev() {
-                for x in 0..s {
-                    let i = ((y * s + x) * 4) as usize;
-                    b.extend_from_slice(&[rgba[i + 2], rgba[i + 1], rgba[i], rgba[i + 3]]);
-                }
-            }
-            // AND mask (all zero: alpha decides), rows padded to 32 bits.
-            let row = s.div_ceil(32) * 4;
-            b.extend(std::iter::repeat_n(0u8, (row * s) as usize));
-            b
-        })
-        .collect();
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0, 0, 1, 0]);
-    out.extend_from_slice(&(sizes.len() as u16).to_le_bytes());
-    let mut offset = 6 + 16 * sizes.len() as u32;
-    for (s, img) in sizes.iter().zip(&images) {
-        let d = if *s >= 256 { 0 } else { *s as u8 };
-        out.extend_from_slice(&[d, d, 0, 0]);
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&32u16.to_le_bytes());
-        out.extend_from_slice(&(img.len() as u32).to_le_bytes());
-        out.extend_from_slice(&offset.to_le_bytes());
-        offset += img.len() as u32;
-    }
-    for img in images {
-        out.extend_from_slice(&img);
-    }
-    out
-}
+const ICON_SIZES: [u32; 8] = [16, 20, 24, 32, 40, 48, 64, 128];
 
 const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
@@ -76,67 +34,84 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 </assembly>
 "#;
 
-/// Finds the pinned SDK's .proto folder through `cargo metadata` and compiles the schema with protoc
-/// (the SDK itself needs protoc to build, too).
-fn telemetry_schema(out: &Path) {
-    let cargo = std::env::var("CARGO").expect("CARGO");
-    let dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
-    let target = std::env::var("TARGET").expect("TARGET");
-    let o = Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--locked", "--offline", "--filter-platform", &target, "--manifest-path"])
-        .arg(Path::new(&dir).join("Cargo.toml"))
-        .output()
-        .expect("cargo metadata");
-    assert!(o.status.success(), "cargo metadata failed: {}", String::from_utf8_lossy(&o.stderr));
-    let meta: serde_json::Value = serde_json::from_slice(&o.stdout).expect("cargo metadata output");
-    let sdk = meta["packages"]
-        .as_array()
-        .and_then(|a| a.iter().find(|p| p["name"] == "sc-telemetry-proto"))
-        .and_then(|p| p["manifest_path"].as_str())
-        .expect("sc-telemetry-proto is a dependency");
-    let proto = Path::new(sdk).parent().expect("folder").join("proto");
-    let protoc = std::env::var("PROTOC").unwrap_or_else(|_| "protoc".to_owned());
-    let ok = Command::new(&protoc)
-        .current_dir(&proto)
-        .arg("--include_imports")
-        .arg(format!("--descriptor_set_out={}", out.join("telemetry.desc").display()))
-        .args(["sc/game/telemetry/v1/api.proto", "sc/game/telemetry/v1/types.proto"])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    assert!(ok, "protoc could not compile the telemetry schema. Install protoc or set PROTOC to its path.");
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=Cargo.lock");
+    println!("cargo:rerun-if-changed=src/icon_draw.rs");
+    println!("cargo:rerun-if-env-changed=PROTOC");
+    println!("cargo:rerun-if-env-changed=WINDRES");
+    let out = PathBuf::from(var("OUT_DIR"));
+    compile_schema(&out.join("telemetry.desc"));
+    if var("CARGO_CFG_TARGET_OS") == "windows" {
+        add_windows_resources(&out);
+    }
 }
 
-fn main() {
-    println!("cargo:rerun-if-changed=Cargo.lock");
-    println!("cargo:rerun-if-env-changed=PROTOC");
-    telemetry_schema(Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")));
-    println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=src/icon_draw.rs");
-    println!("cargo:rerun-if-env-changed=WINDRES");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
-    }
-    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-        println!("cargo:warning=MSVC build: no .exe icon/manifest added (needs windres).");
-        return;
-    }
-    let out = std::env::var("OUT_DIR").expect("OUT_DIR");
-    let out = Path::new(&out);
-    std::fs::write(out.join("app.ico"), ico(&[16, 20, 24, 32, 40, 48, 64, 128])).expect("write ico");
-    std::fs::write(out.join("app.manifest"), MANIFEST).expect("write manifest");
+/// A variable that Cargo always sets for a build script.
+fn var(name: &str) -> String {
+    env::var(name).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
 
-    let ver = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
-    let mut nums: Vec<u32> = ver.split(['.', '-']).filter_map(|p| p.parse().ok()).collect();
-    nums.resize(4, 0);
-    let commas = format!("{},{},{},{}", nums[0], nums[1], nums[2], nums[3]);
-    let rc = format!(
-        r#"#pragma code_page(65001)
-1 ICON "app.ico"
+fn compile_schema(to: &Path) {
+    let protoc = env::var("PROTOC").unwrap_or_else(|_| "protoc".to_owned());
+    let compiled = Command::new(protoc)
+        .current_dir(sdk_folder().join("proto"))
+        .arg("--include_imports")
+        .arg(format!("--descriptor_set_out={}", to.display()))
+        .args(["sc/game/telemetry/v1/api.proto", "sc/game/telemetry/v1/types.proto"])
+        .status();
+    assert!(
+        compiled.is_ok_and(|status| status.success()),
+        "protoc could not compile the telemetry schema. Install protoc, or set PROTOC to its path."
+    );
+}
+
+/// Where Cargo put the part of CIG's SDK that holds the .proto files.
+fn sdk_folder() -> PathBuf {
+    let manifest = Path::new(&var("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let output = Command::new(var("CARGO"))
+        .args(["metadata", "--format-version=1", "--locked", "--offline", "--filter-platform", &var("TARGET")])
+        .arg("--manifest-path")
+        .arg(manifest)
+        .output()
+        .expect("cargo runs this script, so it can be started");
+    assert!(output.status.success(), "cargo metadata failed: {}", String::from_utf8_lossy(&output.stderr));
+    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).expect("cargo metadata gives JSON");
+    let packages = metadata["packages"].as_array().expect("cargo metadata lists the packages");
+    let sdk = packages.iter().find(|p| p["name"] == "sc-telemetry-proto").expect("Cargo.toml names this package");
+    let sdk = Path::new(sdk["manifest_path"].as_str().expect("every package has a path"));
+    sdk.parent().expect("the path ends with a file name").to_owned()
+}
+
+fn add_windows_resources(out: &Path) {
+    if var("CARGO_CFG_TARGET_ENV") != "gnu" {
+        println!("cargo:warning=Without MinGW-w64, the .exe has no icon, version information and manifest.");
+        return;
+    }
+    let write = |name: &str, content: &[u8]| fs::write(out.join(name), content).expect("OUT_DIR can be written to");
+    write("app.ico", &icon_file());
+    write("app.manifest", MANIFEST.as_bytes());
+    write("app.rc", resource_script(&var("CARGO_PKG_VERSION")).as_bytes());
+
+    let windres = env::var("WINDRES").unwrap_or_else(|_| "x86_64-w64-mingw32-windres".to_owned());
+    let object = out.join("app_res.o");
+    let made = Command::new(&windres).current_dir(out).args(["app.rc", "-O", "coff", "-o"]).arg(&object).status();
+    assert!(
+        made.is_ok_and(|status| status.success()),
+        "{windres} failed. Install MinGW-w64, or set WINDRES to its path."
+    );
+    println!("cargo:rustc-link-arg-bins={}", object.display());
+}
+
+/// What windres needs to know. The first number of a line is the resource's own, and 24 means "manifest".
+fn resource_script(version: &str) -> String {
+    let numbers = version.replace('.', ",") + ",0";
+    format!(
+        r#"1 ICON "app.ico"
 1 24 "app.manifest"
 1 VERSIONINFO
-FILEVERSION {commas}
-PRODUCTVERSION {commas}
+FILEVERSION {numbers}
+PRODUCTVERSION {numbers}
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -146,11 +121,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "CML.tools"
       VALUE "FileDescription", "CML Companion"
-      VALUE "FileVersion", "{ver}"
+      VALUE "FileVersion", "{version}"
       VALUE "InternalName", "cml-companion"
       VALUE "OriginalFilename", "cml-companion.exe"
       VALUE "ProductName", "CML Companion"
-      VALUE "ProductVersion", "{ver}"
+      VALUE "ProductVersion", "{version}"
     END
   END
   BLOCK "VarFileInfo"
@@ -159,29 +134,48 @@ BEGIN
   END
 END
 "#
-    );
-    std::fs::write(out.join("app.rc"), rc).expect("write rc");
+    )
+}
 
-    let mut tools = Vec::new();
-    if let Ok(w) = std::env::var("WINDRES") {
-        tools.push(w);
+/// The icon in every size, as an .ico file: a header, a list of the images, and then the images.
+fn icon_file() -> Vec<u8> {
+    const HEADER: usize = 6;
+    const LIST_ENTRY: usize = 16;
+    let images = ICON_SIZES.map(icon_image);
+    let mut file = Vec::new();
+    // Reserved, type 1 (icon), number of images.
+    for value in [0, 1, ICON_SIZES.len() as u16] {
+        file.extend(value.to_le_bytes());
     }
-    let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
-    tools.push(format!("{arch}-w64-mingw32-windres"));
-    tools.push("windres".to_owned());
-    let res = out.join("app_res.o");
-    for t in &tools {
-        let ok = Command::new(t)
-            .current_dir(out)
-            .args(["-i", "app.rc", "-O", "coff", "-o"])
-            .arg(&res)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if ok {
-            println!("cargo:rustc-link-arg-bins={}", res.display());
-            return;
-        }
+    let mut offset = HEADER + LIST_ENTRY * images.len();
+    for (size, image) in ICON_SIZES.iter().zip(&images) {
+        // Width, height, no palette, reserved.
+        file.extend([*size as u8, *size as u8, 0, 0]);
+        // Colour planes, bits per pixel.
+        file.extend([1u16, 32].iter().flat_map(|value| value.to_le_bytes()));
+        file.extend([image.len() as u32, offset as u32].iter().flat_map(|value| value.to_le_bytes()));
+        offset += image.len();
     }
-    println!("cargo:warning=windres not found: the .exe is built without its icon and manifest.");
+    file.extend(images.concat());
+    file
+}
+
+/// One image of an .ico file: a BITMAPINFOHEADER, the pixels, and a mask.
+fn icon_image(size: u32) -> Vec<u8> {
+    let mut image = Vec::new();
+    // Header size, width, and height. The height counts the pixels and the mask.
+    image.extend([40, size, size * 2].iter().flat_map(|value| value.to_le_bytes()));
+    // Colour planes, bits per pixel.
+    image.extend([1u16, 32].iter().flat_map(|value| value.to_le_bytes()));
+    // Compression, image size, resolution (2) and palette (2): not used.
+    image.extend([0; 6 * 4]);
+    // The bottom row comes first, and blue comes before red.
+    let pixels = draw_icon(size, ACCENT_ON);
+    for row in pixels.chunks_exact(size as usize * 4).rev() {
+        image.extend(row.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]));
+    }
+    // An empty mask: the alpha values decide what is see-through. Its rows are padded to 32 bits.
+    let mask = size.div_ceil(32) * 4 * size;
+    image.resize(image.len() + mask as usize, 0);
+    image
 }

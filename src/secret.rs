@@ -1,54 +1,112 @@
-//! The Game Telemetry passphrase, saved on this PC only (added in 0.5.0). Windows encrypts it for the signed-in
-//! Windows account (DPAPI), so another account on the PC or a copied file can't read it. It is never sent to
-//! CML.tools; it is only used to talk to the game on this PC. If the game refuses it (the member made a new one
-//! in Star Citizen), the app forgets it and asks again. "Forget saved passphrase" in the tray menu deletes it.
+//! Saves the Game Telemetry passphrase on this PC. Windows encrypts it for the signed-in Windows account (DPAPI), so
+//! another account, or someone with a copy of the file, can't read it. It is only used to talk to the game on this PC.
+//! It is deleted when the game refuses it, by "Forget saved passphrase" in the tray menu, and by Unpair.
+
+use std::io;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
+
 use windows_sys::Win32::Foundation::LocalFree;
-use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
+use windows_sys::Win32::Security::Cryptography::{
+    CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+};
+use zeroize::{Zeroize, Zeroizing};
 
 fn path() -> PathBuf {
-    crate::config_path().with_file_name("passphrase.bin")
+    crate::config::path().with_file_name("passphrase.bin")
 }
 
-fn run(data: &[u8], protect: bool) -> Option<Vec<u8>> {
-    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
-    let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: null_mut() };
-    let ok = unsafe {
-        if protect {
-            CryptProtectData(&input, null(), null(), null(), null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
-        } else {
-            CryptUnprotectData(&input, null_mut(), null(), null(), null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
-        }
-    };
-    if ok == 0 || out.pbData.is_null() {
-        return None;
-    }
-    let v = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
-    unsafe {
-        std::ptr::write_bytes(out.pbData, 0, out.cbData as usize);
-        LocalFree(out.pbData as _);
-    }
-    Some(v)
+pub fn save(passphrase: &str) -> io::Result<()> {
+    std::fs::write(path(), encrypt(passphrase.trim().as_bytes())?)
 }
 
-pub fn save(text: &str) -> bool {
-    let Some(enc) = run(text.trim().as_bytes(), true) else { return false };
-    if let Some(d) = path().parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    std::fs::write(path(), enc).is_ok()
+pub fn load() -> Option<Zeroizing<String>> {
+    let bytes = decrypt(&std::fs::read(path()).ok()?).ok()?;
+    std::str::from_utf8(&bytes).ok().map(|text| Zeroizing::new(text.to_owned()))
 }
 
-pub fn load() -> Option<String> {
-    let enc = std::fs::read(path()).ok()?;
-    String::from_utf8(run(&enc, false)?).ok()
+pub fn is_saved() -> bool {
+    path().exists()
 }
 
 pub fn forget() {
+    // The file may not be there, so an error here is normal.
     let _ = std::fs::remove_file(path());
 }
 
-pub fn saved() -> bool {
-    path().exists()
+fn encrypt(data: &[u8]) -> io::Result<Vec<u8>> {
+    let input = blob(data)?;
+    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: null_mut() };
+    // SAFETY: `input` describes `data`, which outlives the call and is only read. The arguments that are null are
+    // optional. Windows fills `output`, and `take` frees it.
+    unsafe {
+        let ok = CryptProtectData(
+            &raw const input,
+            null(),
+            null(),
+            null(),
+            null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &raw mut output,
+        );
+        take(ok, output)
+    }
+}
+
+fn decrypt(data: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
+    let input = blob(data)?;
+    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: null_mut() };
+    // SAFETY: as in `encrypt`.
+    let bytes = unsafe {
+        let ok = CryptUnprotectData(
+            &raw const input,
+            null_mut(),
+            null(),
+            null(),
+            null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &raw mut output,
+        );
+        take(ok, output)
+    };
+    bytes.map(Zeroizing::new)
+}
+
+fn blob(data: &[u8]) -> io::Result<CRYPT_INTEGER_BLOB> {
+    let length = u32::try_from(data.len()).map_err(io::Error::other)?;
+    // The type has no read-only form. The calls above don't write to it.
+    Ok(CRYPT_INTEGER_BLOB { cbData: length, pbData: data.as_ptr().cast_mut() })
+}
+
+/// Copies what Windows returned, then wipes and frees it.
+///
+/// # Safety
+/// `output` must come from the call that returned `ok`.
+unsafe fn take(ok: i32, output: CRYPT_INTEGER_BLOB) -> io::Result<Vec<u8>> {
+    if ok == 0 || output.pbData.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: on success, Windows gives a buffer of `cbData` bytes that the caller must free with LocalFree.
+    unsafe {
+        let bytes = std::slice::from_raw_parts_mut(output.pbData, output.cbData as usize);
+        let copy = bytes.to_vec();
+        bytes.zeroize();
+        LocalFree(output.pbData.cast());
+        Ok(copy)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_encrypts_and_decrypts() {
+        let encrypted = encrypt(b"correct horse").unwrap();
+        assert!(!encrypted.windows(7).any(|part| part == b"correct"));
+        assert_eq!(*decrypt(&encrypted).unwrap(), b"correct horse");
+        let mut damaged = encrypted;
+        *damaged.last_mut().unwrap() ^= 1;
+        assert!(decrypt(&damaged).is_err());
+    }
 }
