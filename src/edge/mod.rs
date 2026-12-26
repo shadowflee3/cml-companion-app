@@ -37,8 +37,8 @@ pub const PORT: u16 = 29470;
 const READING_EVERY: Duration = Duration::from_millis(200);
 /// Without news a reading goes out this often, so that the page knows that the app is still there.
 const STILL_THERE_EVERY: Duration = Duration::from_secs(2);
-/// Presses closer together than this are not passed on. Nobody taps this fast.
-const PRESS_GAP: Duration = Duration::from_millis(100);
+/// Presses closer together than this are not passed on. Nobody taps this fast. The game itself also refuses repeats.
+const PRESS_GAP: Duration = Duration::from_millis(50);
 /// Longest hold, for the few actions that can be held.
 const MAX_HOLD_MS: u32 = 2000;
 

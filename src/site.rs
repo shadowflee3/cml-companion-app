@@ -112,7 +112,7 @@ impl Site {
 
     /// Asks for a key that opens the side screen page on this PC. `Ok(Err(..))` is a reason of the site's not to give one.
     pub async fn side_key(&self) -> Result<Result<String, String>, SiteError> {
-        let answer = self.send(self.client.post(self.url("side"))).await?;
+        let answer = self.send(self.client.post(self.url("side")).json(&json!({}))).await?;
         let status = answer.status();
         let body: Value = answer.json().await.unwrap_or_default();
         match (body["key"].as_str(), body["error"].as_str()) {
