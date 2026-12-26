@@ -18,8 +18,12 @@ work=/tmp/cml-companion-build-linux
 rm -rf /tmp/cml-companion-build-linux
 mkdir -p "$work/src" "$work/cargo" "$work/cml-companion"
 cp -r Cargo.toml Cargo.lock build.rs rust-toolchain.toml src examples docs "$work/src/"
-unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS CARGO_TARGET_DIR RUSTFLAGS
-export CARGO_HOME="$work/cargo" CARGO_INCREMENTAL=0 CC_x86_64_unknown_linux_musl=musl-gcc
+unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS CARGO_TARGET_DIR
+export CARGO_HOME="$work/cargo" CARGO_INCREMENTAL=0
+# Ubuntu updates its compiler and linker now and then. So this uses the linker that comes with Rust, and the C compiler,
+# for the C parts of one package, doesn't write its version into the file.
+export RUSTFLAGS="-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes"
+export CC_x86_64_unknown_linux_musl=musl-gcc CFLAGS_x86_64_unknown_linux_musl=-fno-ident
 (cd "$work/src" && cargo build --release --locked --target "$target")
 
 mkdir -p dist

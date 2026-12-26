@@ -42,7 +42,7 @@ jobs:
       - name: Tool versions
         run: |
           rustc --version
-          dpkg-query -W protobuf-compiler nsis musl-tools gcc-mingw-w64-x86-64 mingw-w64-x86-64-dev binutils-mingw-w64-x86-64
+          dpkg-query -W protobuf-compiler nsis musl-tools gcc-13 gcc-mingw-w64-x86-64 mingw-w64-x86-64-dev binutils-mingw-w64-x86-64
       - name: Build and print the SHA-256
         run: |
           scripts/build-windows.sh
