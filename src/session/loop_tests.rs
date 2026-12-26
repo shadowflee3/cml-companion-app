@@ -190,7 +190,7 @@ fn events(uploads: &[Value]) -> Vec<Value> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pause_resume_and_stop() {
     let site = TestSite::start(sharing(5)).await;
-    let control = Arc::new(Control::new(true));
+    let control = Arc::new(Control::new(true, Arc::default()));
     let said = Arc::new(Mutex::new(String::new()));
     let log = said.clone();
     let out: Sink = Arc::new(move |note| {
@@ -225,7 +225,7 @@ async fn pause_resume_and_stop() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn important_changes_are_sent_soon() {
     let site = TestSite::start(sharing(300)).await;
-    let (task, _game) = start(&site, &Arc::new(Control::new(false)), true, Arc::new(|_| {})).await;
+    let (task, _game) = start(&site, &Arc::new(Control::new(false, Arc::default())), true, Arc::new(|_| {})).await;
     assert_eq!(end_of(task).await, End::TestFlightDone);
 
     let uploads = site.uploads();
@@ -243,7 +243,7 @@ async fn important_changes_are_sent_soon() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nothing_is_missed_during_a_slow_upload() {
     let site = TestSite::start_slow(sharing(5), Duration::from_secs(4)).await;
-    let (task, _game) = start(&site, &Arc::new(Control::new(false)), true, Arc::new(|_| {})).await;
+    let (task, _game) = start(&site, &Arc::new(Control::new(false, Arc::default())), true, Arc::new(|_| {})).await;
     assert_eq!(end_of(task).await, End::TestFlightDone);
     let events = events(&site.uploads());
     for kind in ["spawn", "enter_seat", "quantum_start", "quantum_end", "leave_seat", "downed", "dead", "respawn"] {
@@ -261,7 +261,8 @@ async fn nothing_is_sent_unless_sharing_is_on() {
         settings[key] = value;
         flights.push(tokio::spawn(async move {
             let site = TestSite::start(settings).await;
-            let (task, _game) = start(&site, &Arc::new(Control::new(false)), true, Arc::new(|_| {})).await;
+            let (task, _game) =
+                start(&site, &Arc::new(Control::new(false, Arc::default())), true, Arc::new(|_| {})).await;
             assert_eq!(end_of(task).await, End::TestFlightDone);
             assert!(site.uploads().is_empty(), "uploaded with {key} off");
             assert!(!site.requests().is_empty(), "the settings were never read");

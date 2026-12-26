@@ -30,6 +30,12 @@ pub struct Config {
     /// "Pause sharing" in the tray menu. Kept here so that sharing stays paused after a restart or an update.
     #[serde(default)]
     pub paused: bool,
+    /// "Edge screen" in the tray menu.
+    #[serde(default)]
+    pub edge_screen: bool,
+    /// The key in the link of the Edge screen. It is only of use on this PC.
+    #[serde(default)]
+    pub edge_key: Option<String>,
 }
 
 pub fn path() -> PathBuf {
@@ -103,6 +109,8 @@ pub fn forget_member() -> io::Result<()> {
         c.token = None;
         c.sc_handle = None;
         c.paused = false;
+        c.edge_screen = false;
+        c.edge_key = None;
     })
 }
 

@@ -8,6 +8,7 @@
 //! network work runs on tokio threads, which write what happened to `Shared` and then post `WM_REFRESH`.
 
 mod autostart;
+mod edge_screen;
 mod icon;
 mod menu;
 mod pair_window;
@@ -34,6 +35,7 @@ pub use passphrase_window::ask as ask_passphrase;
 
 use self::pair_window::Pairing;
 use self::win32::{local_time, wide, APP_NAME};
+use crate::edge::Stage;
 use crate::session::{self, Control, End, Game, GameLink, Note, Sink, GAME_ADDRESS};
 use crate::settings::Settings;
 use crate::site::SiteError;
@@ -110,6 +112,10 @@ struct Ui {
     icon: icon::State,
     /// The "running in the tray" message was shown.
     introduced: bool,
+    /// What the session shows to the Edge screen.
+    stage: Arc<Stage>,
+    /// Serves the Edge screen while it is on.
+    edge: Option<tokio::task::JoinHandle<()>>,
 }
 
 thread_local!(static UI: RefCell<Option<Ui>> = const { RefCell::new(None) });
@@ -161,8 +167,11 @@ pub fn main() -> ExitCode {
         stop_pairing: None,
         icon: icon::State::new(),
         introduced: false,
+        stage: Arc::default(),
+        edge: None,
     }));
     icon::add();
+    edge_screen::start_if_on();
     show_what_is_needed();
     updates::say_if_just_updated();
     updates::start_checking(&runtime);
@@ -367,10 +376,10 @@ fn refresh() {
 // ---- The session ----
 
 fn start_session(passphrase: Option<Passphrase>) {
-    let Some((runtime, paused)) = with_ui(|ui| (ui.runtime.clone(), ui.paused)) else {
+    let Some((runtime, paused, stage)) = with_ui(|ui| (ui.runtime.clone(), ui.paused, ui.stage.clone())) else {
         return;
     };
-    let control = Arc::new(Control::new(paused));
+    let control = Arc::new(Control::new(paused, stage));
     let game = Game { address: GAME_ADDRESS.to_owned(), passphrase, mock: false };
     shared().game = Some(GameLink::Waiting);
     let task_control = control.clone();

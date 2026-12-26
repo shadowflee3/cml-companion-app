@@ -157,10 +157,11 @@ dependencies = [
 
 [[package]]
 name = "cml-companion"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "dirs",
  "ed25519-dalek",
+ "getrandom 0.4.4",
  "memchr",
  "prost",
  "prost-reflect",

@@ -2,13 +2,15 @@
 //! app with their CML.tools account and turned sharing on, it uploads their ship, seat and status, and, only if they
 //! allow it, their location and health. PRIVACY.md lists everything.
 //!
-//! It never reads game memory, never controls the game, never sends aUEC or CrimeStat, and never asks for the RSI
-//! password. The Game Telemetry passphrase only goes to the game on this PC.
+//! It never reads game memory, never sends aUEC or CrimeStat, and never asks for the RSI password. The Game Telemetry
+//! passphrase only goes to the game on this PC. It only presses a game action when the member touches a button on their
+//! own Edge screen, which is off until they turn it on.
 //!
 //! Where to start reading:
 //! - `Settings::may_send` in settings.rs says whether the member's settings allow telemetry.
 //! - `Session::may_send` in session/mod.rs adds Pause and the age of those settings. `Session::upload` asks it, and is the
 //!   only place that sends telemetry.
+//! - edge/mod.rs is the Edge screen. `Stage::press` is the only place that presses a game action.
 //! - privacy.rs takes out what the member keeps on their PC.
 //!
 //! On Windows, starting the app without arguments (a double-click, or Start with Windows) runs it in the system tray.
@@ -21,6 +23,7 @@ mod address;
 mod blueprints;
 mod cli;
 mod config;
+mod edge;
 mod gamelog;
 mod kills;
 mod mock;

@@ -8,6 +8,7 @@ use serde_json::json;
 use zeroize::Zeroizing;
 
 use crate::config::{self, Config};
+use crate::edge::{self, Stage};
 use crate::privacy::Privacy;
 use crate::session::{self, Control, End, Game, Note, Sink, GAME_ADDRESS};
 use crate::settings::ShareMode;
@@ -20,6 +21,7 @@ Double-click cml-companion.exe (no arguments) to run it in the system tray.
 
   cml-companion pair [--site https://cml.tools]   link this PC to your CML.tools account
   cml-companion run [--game 127.0.0.1:2942]       read telemetry and upload while you play
+  cml-companion run --edge                        the same, and show the Edge screen on this PC while it runs
   cml-companion run --mock <RSI handle>           send a short made-up test flight to your own account
   cml-companion blueprints [--folder <LIVE folder>] [--any-language | --english-only]
                                                   add the blueprints in your Game.log to CML.tools
@@ -184,7 +186,9 @@ async fn run_session(args: &[String]) -> Result<(), String> {
     let Some(_only_copy) = crate::tray::OnlyCopy::claim() else {
         return Err("CML Companion is running already. Quit it from the tray menu first.".into());
     };
-    let control = Arc::new(Control::new(false));
+    let stage = Arc::new(Stage::default());
+    let _edge = if has(args, "--edge") { Some(start_edge(&config, &stage).await?) } else { None };
+    let control = Arc::new(Control::new(false, stage));
     let stop = control.clone();
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
@@ -215,6 +219,16 @@ async fn run_session(args: &[String]) -> Result<(), String> {
         End::Refused => Err("The game refused the passphrase. Copy it again from the game options and restart.".into()),
         End::Lost => Err("Reading the game stopped unexpectedly. Start again.".into()),
     }
+}
+
+/// Shows the Edge screen until the result is dropped. Uses the member's own link, or a new one if they have none.
+async fn start_edge(config: &Config, stage: &Arc<Stage>) -> Result<tokio::task::JoinSet<()>, String> {
+    let key = config.edge_key.clone().unwrap_or_else(edge::new_key);
+    let listener = edge::listen().await?;
+    println!("Edge screen, on this PC only: {}", edge::link(&key));
+    let mut task = tokio::task::JoinSet::new();
+    task.spawn(edge::serve(listener, stage.clone(), key, config.clone()));
+    Ok(task)
 }
 
 /// Starts a small game stand-in on this PC, which plays the scripted test flight.

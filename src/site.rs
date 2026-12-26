@@ -110,6 +110,22 @@ impl Site {
         Ok(Settings::from_json(&answer))
     }
 
+    /// Asks for a key that opens the side screen page on this PC. `Ok(Err(..))` is a reason of the site's not to give one.
+    pub async fn side_key(&self) -> Result<Result<String, String>, SiteError> {
+        let answer = self.send(self.client.post(self.url("side"))).await?;
+        let status = answer.status();
+        let body: Value = answer.json().await.unwrap_or_default();
+        match (body["key"].as_str(), body["error"].as_str()) {
+            // It becomes a part of an address, so nothing else than a key will do.
+            (Some(key), _) if key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) => {
+                Ok(Ok(key.to_owned()))
+            }
+            _ if status == StatusCode::UNAUTHORIZED => Err(SiteError::NotPaired),
+            (_, Some(reason)) => Ok(Err(reason.to_owned())),
+            _ => Err(SiteError::Other(format!("the site answered {status}"))),
+        }
+    }
+
     /// Sends telemetry. This is the only function that does. Gives the HTTP status and the answer.
     pub async fn send_telemetry(&self, body: &Value) -> Result<(StatusCode, Value), SiteError> {
         let answer = self.send(self.client.post(self.url("ingest")).json(body)).await?;

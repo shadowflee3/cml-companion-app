@@ -3,10 +3,13 @@
 use std::cell::OnceCell;
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows_sys::Win32::Foundation::{GlobalFree, HWND, LPARAM, WPARAM};
 use windows_sys::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS};
 use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -74,6 +77,31 @@ pub fn open_page(url: &str) {
     let (verb, url) = (wide("open"), wide(url));
     // SAFETY: both texts end with a 0 and live until the call returns. The other arguments may be null.
     unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), url.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+}
+
+pub fn copy_to_clipboard(window: HWND, text: &str) -> bool {
+    let text = wide(text);
+    // SAFETY: the block is as large as the text, and is unlocked before it is handed over. From then on it is Windows',
+    // and it is only freed here when Windows didn't take it. The clipboard is closed on every way out.
+    unsafe {
+        if OpenClipboard(window) == 0 {
+            return false;
+        }
+        EmptyClipboard();
+        let block = GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of_val(text.as_slice()));
+        let place = GlobalLock(block).cast::<u16>();
+        let mut taken = false;
+        if !place.is_null() {
+            std::ptr::copy_nonoverlapping(text.as_ptr(), place, text.len());
+            GlobalUnlock(block);
+            taken = !SetClipboardData(CF_UNICODETEXT.into(), block).is_null();
+        }
+        if !taken && !block.is_null() {
+            GlobalFree(block);
+        }
+        CloseClipboard();
+        taken
+    }
 }
 
 pub fn bring_to_front(window: HWND) {

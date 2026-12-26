@@ -14,6 +14,7 @@ use tokio::time::{sleep_until, Instant};
 
 use crate::blueprints::BlueprintWatch;
 use crate::config::{self, Config};
+use crate::edge::{Live, Stage};
 use crate::kills::KillWatch;
 use crate::settings::Settings;
 use crate::site::{Site, SiteError};
@@ -81,11 +82,13 @@ pub struct Control {
     /// How often sharing was paused. A pause can begin and end while the loop waits for an upload; the count shows it.
     pauses: AtomicUsize,
     changed: tokio::sync::Notify,
+    /// What the Edge screen on this PC shows. Pause doesn't change it, because nothing of it is uploaded.
+    stage: Arc<Stage>,
 }
 
 impl Control {
-    pub fn new(paused: bool) -> Self {
-        Control { paused: AtomicBool::new(paused), ..Default::default() }
+    pub fn new(paused: bool, stage: Arc<Stage>) -> Self {
+        Control { paused: AtomicBool::new(paused), stage, ..Default::default() }
     }
 
     pub fn stop(&self) {
@@ -144,6 +147,13 @@ pub async fn run(config: Config, game: Game, control: Arc<Control>, out: Sink) -
         after_rejection: false,
         fast_until: Some(Instant::now() + LOOK_OFTEN_FOR),
     };
+    control.stage.enter(Live {
+        frames: receivers.frames.clone(),
+        status: receivers.status.clone(),
+        channel: receivers.channel.clone(),
+        actions: receivers.actions.clone(),
+        contract: receivers.contract.clone(),
+    });
     let reader = stream::spawn(dial, senders);
     let mut frames = keep_frames(receivers.frames, control.clone());
     let mut session = Session::new(&config, control.clone(), out);
@@ -181,6 +191,7 @@ pub async fn run(config: Config, game: Game, control: Arc<Control>, out: Sink) -
         }
     };
     reader.abort();
+    control.stage.leave();
     end
 }
 
@@ -450,6 +461,7 @@ impl Session {
             self.queue.retain(|event| event["kind"] != "kill_log");
         }
         self.tracker.set_privacy(new.privacy());
+        self.control.stage.set_privacy(new.privacy());
         // A shorter interval (an op just started) counts from the last upload, not from the next one.
         self.next_upload = self.next_upload.min(self.last_upload + new.interval);
         self.settings = Some(new);

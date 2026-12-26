@@ -7,7 +7,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::pair_window::Pairing;
 use super::win32::{ask, open_page, shorten, tell, wide};
-use super::{autostart, icon, notify_window, pair_window, panel, passphrase_window, shared, updates, with_ui};
+use super::{
+    autostart, edge_screen, icon, notify_window, pair_window, panel, passphrase_window, shared, updates, with_ui,
+};
 use crate::{blueprints, config, secret, VERSION};
 
 /// Longest status line, in characters.
@@ -23,6 +25,8 @@ enum Action {
     Pair,
     ToggleAutostart,
     ToggleAutoUpdate,
+    ToggleEdgeScreen,
+    CopyEdgeLink,
     ForgetPassphrase,
     Unpair,
     Quit,
@@ -39,8 +43,8 @@ enum Item {
 
 fn items() -> Vec<Item> {
     use Action::{
-        EnterPassphrase, ForgetPassphrase, ImportBlueprints, OpenProfile, Pair, Quit, ToggleAutoUpdate,
-        ToggleAutostart, TogglePause, Unpair, Update,
+        CopyEdgeLink, EnterPassphrase, ForgetPassphrase, ImportBlueprints, OpenProfile, Pair, Quit, ToggleAutoUpdate,
+        ToggleAutostart, ToggleEdgeScreen, TogglePause, Unpair, Update,
     };
     let is_paired = super::is_paired();
     let (running, paused) = with_ui(|ui| (ui.session.is_some(), ui.paused)).unwrap_or_default();
@@ -71,6 +75,12 @@ fn items() -> Vec<Item> {
         } else {
             Item::Do(ImportBlueprints, "Import blueprints from game log now".into())
         });
+        items.push(Item::Separator);
+        let edge_is_on = edge_screen::is_on();
+        items.push(Item::Switch(ToggleEdgeScreen, "Edge screen on this PC", edge_is_on));
+        if edge_is_on {
+            items.push(Item::Do(CopyEdgeLink, "Copy Edge screen link".into()));
+        }
     } else {
         items.push(Item::Do(Pair, "Pair this PC…".into()));
     }
@@ -143,6 +153,8 @@ fn run(action: Action, window: HWND) {
             }
         }
         Action::ToggleAutoUpdate => updates::toggle_automatic(window),
+        Action::ToggleEdgeScreen => edge_screen::toggle(window),
+        Action::CopyEdgeLink => edge_screen::copy_link(window),
         Action::ForgetPassphrase => {
             secret::forget();
             let text = "Sharing keeps going until you quit. Next time the app asks for the passphrase again.";
@@ -197,6 +209,7 @@ fn unpair(window: HWND) {
         session.control.set_paused(true);
         session.control.stop();
     }
+    edge_screen::stop();
     pair_window::cancel();
     panel::close();
     if let Err(e) = config::forget_member() {
