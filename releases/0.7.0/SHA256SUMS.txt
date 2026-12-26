@@ -1,0 +1,4 @@
+3bef34fc73c1080a67d51e8706eb82cba4ad6bde627389cc7b11da6871d317b1  CML-Companion-0.7.0-linux-x86_64.tar.gz
+84ffbfb0981319e51ca07c00b74242634affeb606bfbecf3a9e258860de61a63  CML-Companion-Setup-0.7.0.exe
+7fcd60307bc763c34be37f57df3247ed8ac95faa32583c097552c7c553b2e031  cml-companion-linux
+be00fbac07daaaea023b534409f54dfcd928f5de98b68f63641c547a5b6b1fa8  cml-companion.exe
