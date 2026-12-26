@@ -95,7 +95,7 @@ doesn't work for you.
 
 ## The Edge screen: buttons for your own ship
 
-Version 0.6.0 and newer can show a page on a small touch screen next to your monitor, such as a Corsair Xeneon Edge. It
+Version 0.7.0 and newer can show a page on a small touch screen next to your monitor, such as a Corsair Xeneon Edge. It
 shows your org's op, live readings of your own ship, and buttons for that ship: landing gear, lights, doors, power,
 quantum jump and so on.
 

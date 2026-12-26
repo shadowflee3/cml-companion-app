@@ -6,9 +6,9 @@
   one command and needs no admin rights. See "On Linux" in the README for what has been tried and what hasn't.
 - Windows and Linux updates each have their own file and signature. The app says which system it runs on when it looks
   for an update.
-- Nothing else changes for Windows.
+- Version 0.6.0 was never published, so this version also brings the changes below to everyone who has 0.5.2.
 
-## 0.6.0 (December 26, 2026)
+## 0.6.0 (not published, part of 0.7.0)
 
 - New: **Edge screen on this PC** in the tray menu, off until you turn it on. It shows a page for a touch screen, such as
   a Corsair Xeneon Edge, with live readings of your own ship and buttons for it. Each touch presses one action in the
