@@ -30,8 +30,16 @@ impl PairCode {
 }
 
 fn device_name() -> String {
-    let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME"));
-    name.unwrap_or_else(|_| "PC".to_owned()).chars().take(64).collect()
+    #[cfg(windows)]
+    let name = std::env::var("COMPUTERNAME").unwrap_or_default();
+    #[cfg(target_os = "linux")]
+    let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    let name = name.trim();
+    if name.is_empty() {
+        "PC".to_owned()
+    } else {
+        name.chars().take(64).collect()
+    }
 }
 
 pub async fn start(site: &Site) -> Result<PairCode, String> {

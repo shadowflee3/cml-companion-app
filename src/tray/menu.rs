@@ -5,100 +5,19 @@ use std::ptr::null;
 use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use super::pair_window::Pairing;
-use super::win32::{ask, open_page, shorten, tell, wide};
-use super::{
-    autostart, edge_screen, icon, notify_window, pair_window, panel, passphrase_window, shared, updates, with_ui,
-};
-use crate::{blueprints, config, secret, VERSION};
+use super::win32::{ask, open_page, tell, wide};
+use super::{autostart, edge_screen, icon, pair_window, panel, passphrase_window, updates, with_ui};
+use crate::desktop::menu::{self, Action, Facts, Item};
+use crate::desktop::{self, shared};
+use crate::{config, secret};
 
-/// Longest status line, in characters.
-const MAX_LINE: usize = 70;
-
-#[derive(Clone, Copy)]
-enum Action {
-    Update,
-    EnterPassphrase,
-    OpenProfile,
-    TogglePause,
-    ImportBlueprints,
-    Pair,
-    ToggleAutostart,
-    ToggleAutoUpdate,
-    ToggleEdgeScreen,
-    CopyEdgeLink,
-    ForgetPassphrase,
-    Unpair,
-    Quit,
-}
-
-enum Item {
-    /// A grey line that can't be chosen.
-    Text(String),
-    Separator,
-    Do(Action, String),
-    /// Like `Do`, with a tick when it is on.
-    Switch(Action, &'static str, bool),
-}
-
-fn items() -> Vec<Item> {
-    use Action::{
-        CopyEdgeLink, EnterPassphrase, ForgetPassphrase, ImportBlueprints, OpenProfile, Pair, Quit, ToggleAutoUpdate,
-        ToggleAutostart, ToggleEdgeScreen, TogglePause, Unpair, Update,
-    };
-    let is_paired = super::is_paired();
+fn facts() -> Facts {
     let (running, paused) = with_ui(|ui| (ui.session.is_some(), ui.paused)).unwrap_or_default();
-
-    let mut items = vec![Item::Text(format!("CML Companion {VERSION}"))];
-    items.extend(icon::status_lines().into_iter().map(Item::Text));
-    let shared = shared();
-    if is_paired && !paused && !shared.last_line.is_empty() {
-        items.push(Item::Text(shorten(&shared.last_line, MAX_LINE)));
-    }
-    items.push(Item::Separator);
-    if let Some(version) = shared.update.available_version() {
-        items.push(if shared.update.is_downloading() {
-            Item::Text(format!("Downloading {version}…"))
-        } else {
-            Item::Do(Update, format!("Update to {version}…"))
-        });
-        items.push(Item::Separator);
-    }
-    if is_paired {
-        if !running {
-            items.push(Item::Do(EnterPassphrase, "Enter game passphrase…".into()));
-        }
-        items.push(Item::Do(OpenProfile, "Open my CML.tools profile".into()));
-        items.push(Item::Do(TogglePause, if paused { "Resume sharing" } else { "Pause sharing" }.into()));
-        items.push(if shared.importing {
-            Item::Text("Importing blueprints…".into())
-        } else {
-            Item::Do(ImportBlueprints, "Import blueprints from game log now".into())
-        });
-        items.push(Item::Separator);
-        let edge_is_on = edge_screen::is_on();
-        items.push(Item::Switch(ToggleEdgeScreen, "Edge screen on this PC", edge_is_on));
-        if edge_is_on {
-            items.push(Item::Do(CopyEdgeLink, "Copy Edge screen link".into()));
-        }
-    } else {
-        items.push(Item::Do(Pair, "Pair this PC…".into()));
-    }
-    items.push(Item::Separator);
-    items.push(Item::Switch(ToggleAutostart, "Start with Windows", autostart::is_on()));
-    items.push(Item::Switch(ToggleAutoUpdate, "Install updates automatically", updates::are_automatic()));
-    if secret::is_saved() {
-        items.push(Item::Do(ForgetPassphrase, "Forget saved passphrase".into()));
-    }
-    if is_paired {
-        items.push(Item::Do(Unpair, "Unpair this PC".into()));
-    }
-    items.push(Item::Do(Quit, "Quit".into()));
-    items
+    Facts { running, paused, autostart: autostart::is_on(), passphrase_saved: secret::is_saved() }
 }
 
 pub fn show(window: HWND) {
-    if let Some(action) = choose(window, &items()) {
+    if let Some(action) = choose(window, &menu::items(facts())) {
         run(action, window);
     }
 }
@@ -145,7 +64,11 @@ fn run(action: Action, window: HWND) {
         Action::EnterPassphrase => passphrase_window::open(""),
         Action::OpenProfile => open_page(&format!("{}/profile", config::load().site)),
         Action::TogglePause => toggle_pause(window),
-        Action::ImportBlueprints => import_blueprints(),
+        Action::ImportBlueprints => {
+            if let Some(runtime) = with_ui(|ui| ui.runtime.clone()) {
+                desktop::import_blueprints(&runtime);
+            }
+        }
         Action::Pair => pair_window::open(),
         Action::ToggleAutostart => {
             if let Err(e) = autostart::set(!autostart::is_on()) {
@@ -154,7 +77,7 @@ fn run(action: Action, window: HWND) {
         }
         Action::ToggleAutoUpdate => updates::toggle_automatic(window),
         Action::ToggleEdgeScreen => edge_screen::toggle(window),
-        Action::CopyEdgeLink => edge_screen::copy_link(window),
+        Action::EdgeLink => edge_screen::copy_link(window),
         Action::ForgetPassphrase => {
             secret::forget();
             let text = "Sharing keeps going until you quit. Next time the app asks for the passphrase again.";
@@ -181,23 +104,6 @@ fn toggle_pause(window: HWND) {
     }
 }
 
-fn import_blueprints() {
-    let Some(runtime) = with_ui(|ui| ui.runtime.clone()) else {
-        return;
-    };
-    if std::mem::replace(&mut shared().importing, true) {
-        return;
-    }
-    runtime.spawn(async {
-        let result = blueprints::import(config::load(), None, &|_| {}).await;
-        let mut shared = shared();
-        shared.importing = false;
-        shared.balloon = Some(("Blueprint import".into(), shorten(&result.unwrap_or_else(|e| e), 250)));
-        drop(shared);
-        notify_window();
-    });
-}
-
 fn unpair(window: HWND) {
     let question = "Forget this PC's pairing with CML.tools?\n\nSharing stops now, and the saved game passphrase is \
         deleted. To remove this PC on the site as well, press Unpair on My profile.";
@@ -212,20 +118,13 @@ fn unpair(window: HWND) {
     edge_screen::stop();
     pair_window::cancel();
     panel::close();
+    secret::forget();
     if let Err(e) = config::forget_member() {
         tell(window, &format!("Could not save the settings file: {e}"));
         return;
     }
     with_ui(|ui| ui.paused = false);
-    {
-        let mut shared = shared();
-        shared.game = None;
-        shared.settings = None;
-        shared.settings_error = None;
-        shared.last_sent = None;
-        shared.last_line.clear();
-        shared.pairing = Pairing::Idle;
-    }
+    shared().forget_member();
     icon::update();
     icon::balloon("This PC is unpaired", "Right-click the tray icon and choose Pair this PC to link it again.");
 }

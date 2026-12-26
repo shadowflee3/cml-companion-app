@@ -1,4 +1,4 @@
-//! The two bits of date handling the app needs, without a date library.
+//! The few bits of date handling the app needs, without a date library.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -32,6 +32,41 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = year_of_era + era * 400 + i64::from(month <= 2);
     (year, month, day)
+}
+
+/// The time as the member's own clock shows it, without seconds.
+#[cfg(windows)]
+pub fn local_clock() -> String {
+    use windows_sys::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS};
+    let mut buffer = [0u16; 64];
+    let no_text = std::ptr::null();
+    // SAFETY: the buffer and its length belong together. The other arguments may be null.
+    let length = unsafe {
+        GetTimeFormatEx(no_text, TIME_NOSECONDS, std::ptr::null(), no_text, buffer.as_mut_ptr(), buffer.len() as i32)
+    };
+    // The length counts the 0 at the end.
+    match usize::try_from(length) {
+        Ok(length) if length > 1 => String::from_utf16_lossy(&buffer[..length - 1]),
+        _ => "now".into(),
+    }
+}
+
+/// The time in the member's own time zone, without seconds.
+#[cfg(target_os = "linux")]
+pub fn local_clock() -> String {
+    let seconds = now_ms() / 1000;
+    // SAFETY: `tm` is plain data, for which all zeros is a valid value. Both pointers are valid during the call, which
+    // fills `tm`, or returns null and leaves it as it is.
+    let (found, time) = unsafe {
+        let mut time: libc::tm = std::mem::zeroed();
+        let found = !libc::localtime_r(&raw const seconds, &raw mut time).is_null();
+        (found, time)
+    };
+    if found {
+        format!("{:02}:{:02}", time.tm_hour, time.tm_min)
+    } else {
+        "now".into()
+    }
 }
 
 #[cfg(test)]

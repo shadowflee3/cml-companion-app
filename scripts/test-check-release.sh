@@ -28,11 +28,18 @@ good_release() {
   echo "const SIGNING_KEY: &str = \"$public_key\";" >repo/src/update.rs
   echo app >repo/dist/cml-companion.exe
   echo setup >repo/dist/CML-Companion-Setup-1.2.3.exe
-  (cd repo/dist && sha256sum -- *.exe >SHA256SUMS.txt)
+  echo 'app for Linux' >repo/dist/cml-companion-linux
+  echo archive >repo/dist/CML-Companion-1.2.3-linux-x86_64.tar.gz
+  list_files
   app=$(sha256sum repo/dist/cml-companion.exe | cut -d' ' -f1)
+  linux_app=$(sha256sum repo/dist/cml-companion-linux | cut -d' ' -f1)
   cp repo/dist/SHA256SUMS.txt repo/releases/1.2.3/
   echo Notes >repo/releases/1.2.3/notes.md
   sign 1.2.3 "$app" >repo/releases/1.2.3/cml-companion.exe.sig
+  sign 1.2.3 "$linux_app" >repo/releases/1.2.3/cml-companion-linux.sig
+}
+list_files() {
+  (cd repo/dist && sha256sum -- *.exe *.tar.gz cml-companion-linux >SHA256SUMS.txt)
 }
 release_tag() {
   git -C repo -c user.name=test -c user.email=test@localhost commit -q --allow-empty -m "$1"
@@ -52,12 +59,13 @@ refused() { # what is tested, a part of the message
     cat out
     exit 1
   fi
-  [[ ! -e repo/dist/cml-companion.exe.sig ]]
+  [[ ! -e repo/dist/cml-companion.exe.sig && ! -e repo/dist/cml-companion-linux.sig ]]
 }
 
 good_release
 accepted "a good release"
 cmp repo/dist/cml-companion.exe.sig repo/releases/1.2.3/cml-companion.exe.sig
+cmp repo/dist/cml-companion-linux.sig repo/releases/1.2.3/cml-companion-linux.sig
 
 good_release
 accepted "a good release, in the build of every change" --if-prepared
@@ -82,9 +90,22 @@ rm repo/releases/1.2.3/cml-companion.exe.sig
 refused "no signature" "cml-companion.exe.sig is missing"
 
 good_release
+rm repo/releases/1.2.3/cml-companion-linux.sig
+refused "no signature for Linux" "cml-companion-linux.sig is missing"
+
+good_release
+cp repo/releases/1.2.3/cml-companion.exe.sig repo/releases/1.2.3/cml-companion-linux.sig
+refused "the signature for Windows on the app for Linux" "cml-companion-linux.sig isn't CML's signature"
+
+good_release
+rm repo/dist/cml-companion-linux
+list_files 2>out || true
+refused "a build without Linux" "other files than expected"
+
+good_release
 echo changed >repo/dist/cml-companion.exe
 refused "a file that isn't the listed one" "doesn't fit"
-(cd repo/dist && sha256sum -- *.exe >SHA256SUMS.txt)
+list_files
 refused "a build that differs from the signed one" "differs from the files that were signed"
 cp repo/dist/SHA256SUMS.txt repo/releases/1.2.3/
 refused "a signature for another file" "isn't CML's signature"

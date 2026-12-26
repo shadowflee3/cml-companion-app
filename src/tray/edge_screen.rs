@@ -3,7 +3,8 @@
 use windows_sys::Win32::Foundation::HWND;
 
 use super::win32::{ask, copy_to_clipboard, tell};
-use super::{icon, notify_window, shared, with_ui};
+use super::{icon, with_ui};
+use crate::desktop::{changed, shared};
 use crate::{config, edge};
 
 pub fn is_on() -> bool {
@@ -22,8 +23,8 @@ pub fn start_if_on() {
             match edge::listen().await {
                 Ok(listener) => edge::serve(listener, stage, key, config).await,
                 Err(problem) => {
-                    shared().balloon = Some(("Edge screen".into(), problem));
-                    notify_window();
+                    shared().tell("Edge screen", &problem);
+                    changed();
                 }
             }
         });

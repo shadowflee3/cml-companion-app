@@ -13,8 +13,9 @@
 //! - edge/mod.rs is the Edge screen. `Stage::press` is the only place that presses a game action.
 //! - privacy.rs takes out what the member keeps on their PC.
 //!
-//! On Windows, starting the app without arguments (a double-click, or Start with Windows) runs it in the system tray.
-//! With a command it works from a Command Prompt; see cli.rs.
+//! Starting the app without arguments (a double-click, the list of apps, or the start at sign-in) runs it in the system
+//! tray: tray/ on Windows, linux/ on Linux, and desktop/ for what both share. With a command it works from a Command Prompt
+//! or a terminal; see cli.rs.
 
 // No console window after a double-click. Commands attach to the Command Prompt instead (winconsole.rs).
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -23,13 +24,18 @@ mod address;
 mod blueprints;
 mod cli;
 mod config;
+mod desktop;
 mod edge;
 mod gamelog;
+mod icon_draw;
 mod kills;
 mod mock;
 mod pairing;
+#[cfg(target_os = "linux")]
+mod prefixes;
 mod priority;
 mod privacy;
+mod secret;
 mod session;
 mod settings;
 mod site;
@@ -38,14 +44,21 @@ mod time;
 mod tracker;
 mod update;
 
-#[cfg(windows)]
-mod icon_draw;
-#[cfg(windows)]
-mod secret;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]
 mod winconsole;
+
+/// The part that talks to the desktop. Both offer `OnlyCopy` and `quit_running_copy`.
+#[cfg(target_os = "linux")]
+use linux as screen;
+#[cfg(windows)]
+use tray as screen;
+
+#[cfg(not(any(windows, target_os = "linux")))]
+compile_error!("CML Companion runs on Windows and Linux, as Star Citizen does.");
 
 #[cfg(test)]
 mod test_site;
@@ -60,8 +73,17 @@ fn main() -> ExitCode {
     #[cfg(windows)]
     match args.first().map(String::as_str) {
         None | Some("tray") => return tray::main(),
-        Some("quit") => return if tray::quit_running_copy() { ExitCode::SUCCESS } else { ExitCode::FAILURE },
         Some(_) => {}
+    }
+    #[cfg(target_os = "linux")]
+    match args.first().map(String::as_str) {
+        // Without a desktop, for example over SSH, it shows the help instead.
+        None if linux::has_desktop() => return linux::main(false),
+        Some("tray") => return linux::main(args.iter().any(|arg| arg == "--background")),
+        _ => {}
+    }
+    if args.first().is_some_and(|command| command == "quit") {
+        return if screen::quit_running_copy() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
     #[cfg(windows)]
     let console = winconsole::attach();

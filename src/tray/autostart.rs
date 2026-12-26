@@ -7,7 +7,8 @@ use windows_sys::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ,
 };
 
-use super::win32::{wide, APP_NAME};
+use super::win32::wide;
+use crate::desktop::APP_NAME;
 
 const RUN_LIST: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 

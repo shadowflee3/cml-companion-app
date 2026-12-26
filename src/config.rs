@@ -1,4 +1,4 @@
-//! The settings file, `%APPDATA%\CML Companion\config.json`.
+//! The settings file: `%APPDATA%\CML Companion\config.json` on Windows, and `~/.config/CML Companion/config.json` on Linux.
 
 use std::fs::{self, File};
 use std::io;
@@ -99,10 +99,8 @@ fn update_file(path: &Path, change: impl FnOnce(&mut Config)) -> io::Result<()> 
     fs::rename(&new, path)
 }
 
-/// Unpair: deletes the token, the handle, the saved passphrase and the unread death lines from this PC.
+/// Unpair: deletes the token, the handle and the unread death lines from this PC. `secret::forget` deletes the passphrase.
 pub fn forget_member() -> io::Result<()> {
-    #[cfg(windows)]
-    crate::secret::forget();
     // The file is usually not there, so an error here is normal.
     let _ = fs::remove_file(crate::kills::unread_path());
     update(|c| {

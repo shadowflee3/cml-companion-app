@@ -1,5 +1,7 @@
-//! The very small web server behind the Edge screen. It listens on 127.0.0.1 and knows four addresses.
+//! The very small web server behind the Edge screen. It listens on 127.0.0.1 and knows five addresses. On Linux, the app's
+//! window uses the same parts (linux/window.rs).
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,6 +29,14 @@ const PATIENCE: Duration = Duration::from_secs(5);
 pub async fn serve(listener: TcpListener, stage: Arc<Stage>, key: String, config: Config) {
     let port = listener.local_addr().map_or(super::PORT, |address| address.port());
     let desk = Arc::new(Desk { stage, view: View::new(&config, port), key, port });
+    accept_all(listener, move |socket| answer(socket, desk.clone())).await;
+}
+
+/// Answers every connection until this is dropped.
+pub async fn accept_all<F>(listener: TcpListener, answer: impl Fn(TcpStream) -> F)
+where
+    F: Future<Output = std::io::Result<()>> + Send + 'static,
+{
     let mut open = JoinSet::new();
     loop {
         while open.try_join_next().is_some() {}
@@ -38,23 +48,25 @@ pub async fn serve(listener: TcpListener, stage: Arc<Stage>, key: String, config
             tokio::time::sleep(Duration::from_secs(1)).await;
             continue;
         };
-        let desk = desk.clone();
-        open.spawn(async move {
-            // An error means that the page closed the connection. There is nobody to tell.
-            let _ = answer(socket, &desk).await;
-        });
+        // An error means that the page closed the connection. There is nobody to tell.
+        open.spawn(answer(socket));
     }
 }
 
-struct Request {
-    method: String,
-    path: String,
+pub struct Request {
+    pub method: String,
+    pub path: String,
     query: String,
     headers: Vec<(String, String)>,
-    body: Vec<u8>,
+    pub body: Vec<u8>,
 }
 
 impl Request {
+    /// Waits for a request. None when none arrives in time.
+    pub async fn arrive(socket: &mut TcpStream) -> Option<Self> {
+        timeout(PATIENCE, Self::read(socket)).await.ok().flatten()
+    }
+
     /// Reads one HTTP request. None when it is not one, or too big.
     async fn read(socket: &mut TcpStream) -> Option<Self> {
         let mut data = Vec::new();
@@ -104,26 +116,26 @@ impl Request {
 
     /// Whether the browser asked for this PC by its number. A website can point its own name at 127.0.0.1, and then the
     /// browser takes this page for a part of that website. The name in `Host` gives that away.
-    fn is_for_this_pc(&self, port: u16) -> bool {
+    pub fn is_for_this_pc(&self, port: u16) -> bool {
         self.header("host").is_some_and(|host| host == format!("127.0.0.1:{port}"))
     }
 
     /// Whether the request comes from the page that this app served. Browsers say where a request comes from, and a website
     /// can't change that.
-    fn is_ours(&self, port: u16) -> bool {
+    pub fn is_ours(&self, port: u16) -> bool {
         let origin = !self.has("origin") || self.header("origin") == Some(&format!("http://127.0.0.1:{port}"));
         let place = !self.has("sec-fetch-site") || self.header("sec-fetch-site") == Some("same-origin");
         origin && place
     }
 
-    fn has_key(&self, key: &str) -> bool {
+    pub fn has_key(&self, key: &str) -> bool {
         // Hashes, so that the time this takes says nothing about the key.
         self.header("x-cml-key").is_some_and(|given| Sha256::digest(given) == Sha256::digest(key))
     }
 }
 
-async fn answer(mut socket: TcpStream, desk: &Desk) -> std::io::Result<()> {
-    let Ok(Some(request)) = timeout(PATIENCE, Request::read(&mut socket)).await else {
+async fn answer(mut socket: TcpStream, desk: Arc<Desk>) -> std::io::Result<()> {
+    let Some(request) = Request::arrive(&mut socket).await else {
         return Ok(());
     };
     if !request.is_for_this_pc(desk.port) {
@@ -171,7 +183,7 @@ async fn answer(mut socket: TcpStream, desk: &Desk) -> std::io::Result<()> {
 
 /// Sends readings, one line of JSON each, until the page goes away.
 async fn stream(socket: &mut TcpStream, stage: &Stage) -> std::io::Result<()> {
-    write(socket, head("200 OK", "application/x-ndjson", "").as_bytes()).await?;
+    start_stream(socket).await?;
     let mut before: Option<Reading> = None;
     let mut reading = stage.reading();
     loop {
@@ -181,7 +193,12 @@ async fn stream(socket: &mut TcpStream, stage: &Stage) -> std::io::Result<()> {
     }
 }
 
-async fn write(socket: &mut TcpStream, bytes: &[u8]) -> std::io::Result<()> {
+/// The start of an answer that goes on for as long as the page is open, one line of JSON at a time.
+pub async fn start_stream(socket: &mut TcpStream) -> std::io::Result<()> {
+    write(socket, head("200 OK", "application/x-ndjson", "").as_bytes()).await
+}
+
+pub async fn write(socket: &mut TcpStream, bytes: &[u8]) -> std::io::Result<()> {
     timeout(PATIENCE, socket.write_all(bytes)).await.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
 }
 
@@ -193,11 +210,11 @@ fn head(status: &str, kind: &str, more: &str) -> String {
     )
 }
 
-async fn send(socket: &mut TcpStream, status: &str, kind: &str, more: &str, body: &str) -> std::io::Result<()> {
+pub async fn send(socket: &mut TcpStream, status: &str, kind: &str, more: &str, body: &str) -> std::io::Result<()> {
     let more = format!("content-length: {}\r\n{more}", body.len());
     write(socket, (head(status, kind, &more) + body).as_bytes()).await
 }
 
-async fn send_json(socket: &mut TcpStream, status: &str, body: &Value) -> std::io::Result<()> {
+pub async fn send_json(socket: &mut TcpStream, status: &str, body: &Value) -> std::io::Result<()> {
     send(socket, status, "application/json", "", &body.to_string()).await
 }

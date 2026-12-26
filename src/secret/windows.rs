@@ -1,6 +1,5 @@
-//! Saves the Game Telemetry passphrase on this PC. Windows encrypts it for the signed-in Windows account (DPAPI), so
-//! another account, or someone with a copy of the file, can't read it. It is only used to talk to the game on this PC.
-//! It is deleted when the game refuses it, by "Forget saved passphrase" in the tray menu, and by Unpair.
+//! Windows encrypts the passphrase for the signed-in Windows account (DPAPI), so another account, or someone with a copy of
+//! the file, can't read it.
 
 use std::io;
 use std::path::PathBuf;

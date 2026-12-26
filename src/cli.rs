@@ -1,4 +1,4 @@
-//! The commands, for a Command Prompt. The tray app doesn't need them.
+//! The commands, for a Command Prompt or a terminal. The tray app doesn't need them.
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -14,11 +14,18 @@ use crate::session::{self, Control, End, Game, Note, Sink, GAME_ADDRESS};
 use crate::settings::ShareMode;
 use crate::site::{http_client, Site};
 use crate::tracker::Tracker;
-use crate::{address, blueprints, mock, pairing, time, update, VERSION};
+use crate::{address, blueprints, mock, pairing, secret, time, update, VERSION};
+
+#[cfg(windows)]
+const HOW_TO_START: &str = "Double-click cml-companion.exe (no arguments) to run it in the system tray.";
+#[cfg(target_os = "linux")]
+const HOW_TO_START: &str = "\
+Start it without arguments, or from your list of apps, to run it in the system tray.
+
+  cml-companion install                           add it to your apps and start it when you sign in
+  cml-companion uninstall [--settings]            remove it (--settings also deletes your settings)";
 
 const HELP: &str = "\
-Double-click cml-companion.exe (no arguments) to run it in the system tray.
-
   cml-companion pair [--site https://cml.tools]   link this PC to your CML.tools account
   cml-companion run [--game 127.0.0.1:2942]       read telemetry and upload while you play
   cml-companion run --edge                        the same, and show the Edge screen on this PC while it runs
@@ -28,8 +35,8 @@ Double-click cml-companion.exe (no arguments) to run it in the system tray.
   cml-companion status                            show settings and what the server allows
   cml-companion unpair                            forget this PC's token (also closes the tray app)
   cml-companion update [--yes]                    check CML.tools for a newer app (--yes installs it)
-  cml-companion tray                              start the tray app (Windows)
-  cml-companion quit                              close the running tray app (Windows, used by the installer)
+  cml-companion tray                              start the tray app
+  cml-companion quit                              close the running tray app
   cml-companion mock-payloads [<RSI handle>]      print what the test flight would send, without sending it
 
 run takes the game passphrase from CML_TELEMETRY_PASSPHRASE if that is set, and asks for it otherwise.";
@@ -44,12 +51,19 @@ pub async fn run(args: &[String]) -> Result<(), String> {
         "blueprints" => import_blueprints(args).await,
         "unpair" => unpair(),
         "update" => update_app(args).await,
+        #[cfg(target_os = "linux")]
+        "install" => crate::linux::install_command(),
+        #[cfg(target_os = "linux")]
+        "uninstall" => crate::linux::uninstall_command(has(args, "--settings")),
         "mock-payloads" => {
             print_mock_payloads(args.get(1).map_or("TestPilot", String::as_str));
             Ok(())
         }
         "help" | "--help" | "-h" | "/?" => {
-            println!("CML Companion {VERSION}\n\n{HELP}\n\nSettings file: {}", config::path().display());
+            println!(
+                "CML Companion {VERSION}\n\n{HOW_TO_START}\n\n{HELP}\n\nSettings file: {}",
+                config::path().display()
+            );
             Ok(())
         }
         _ => Err(format!("Unknown command: {command}. Run  cml-companion help  for the list.")),
@@ -95,12 +109,12 @@ async fn pair(args: &[String]) -> Result<(), String> {
 
 fn unpair() -> Result<(), String> {
     // A running copy holds the token in memory.
-    #[cfg(windows)]
-    if !crate::tray::quit_running_copy() {
+    if !crate::screen::quit_running_copy() {
         return Err(
             "CML Companion is still running. Quit it from the tray menu, or stop  cml-companion run  first.".into()
         );
     }
+    secret::forget();
     config::forget_member().map_err(|e| format!("Could not save: {e}"))?;
     println!("This PC's token and saved passphrase are deleted.");
     println!("To remove the PC on the site too, press Unpair on My profile.");
@@ -166,9 +180,6 @@ async fn update_app(args: &[String]) -> Result<(), String> {
         println!("To download it from {site} and install it, run: cml-companion update --yes");
         return Ok(());
     }
-    if !cfg!(windows) {
-        return Err("Updates are Windows programs, so they can only be installed on Windows.".into());
-    }
     let exe = std::env::current_exe().map_err(|e| format!("Could not find the app file: {e}"))?;
     let new = update::download(&client, &site, &latest, &exe).await?;
     update::install(&latest, &exe, &new)?;
@@ -182,8 +193,7 @@ async fn run_session(args: &[String]) -> Result<(), String> {
         return Err("Sharing is paused on this PC. Choose Resume sharing in the tray menu first.".into());
     }
     // One copy at a time: this one could not know about Pause or Unpair in the tray menu.
-    #[cfg(windows)]
-    let Some(_only_copy) = crate::tray::OnlyCopy::claim() else {
+    let Some(_only_copy) = crate::screen::OnlyCopy::claim() else {
         return Err("CML Companion is running already. Quit it from the tray menu first.".into());
     };
     let stage = Arc::new(Stage::default());
@@ -246,7 +256,7 @@ async fn run_mock(_: &str, _: Config, _: Arc<Control>, _: Sink) -> Result<End, S
     Err("This build has no --mock support.".into())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn ask_passphrase() -> Zeroizing<String> {
     println!("Paste the Game Telemetry passphrase from Star Citizen");
     println!("(Options > Comms, FOIP, VR & Head Tracking). It is kept in memory only.");

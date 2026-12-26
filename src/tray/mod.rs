@@ -5,7 +5,7 @@
 //! shows the status and has everything else.
 //!
 //! This is plain Win32, without a GUI framework, so the app stays small. All windows belong to the main thread. The
-//! network work runs on tokio threads, which write what happened to `Shared` and then post `WM_REFRESH`.
+//! network work runs on tokio threads, which write what happened to `Shared` (desktop/mod.rs) and then post `WM_REFRESH`.
 
 mod autostart;
 mod edge_screen;
@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::process::ExitCode;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use sc_telemetry_client::Passphrase;
@@ -33,12 +33,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub use passphrase_window::ask as ask_passphrase;
 
-use self::pair_window::Pairing;
-use self::win32::{local_time, wide, APP_NAME};
+use self::win32::wide;
+use crate::desktop::{self, is_paired, shared, Session, APP_NAME};
 use crate::edge::Stage;
-use crate::session::{self, Control, End, Game, GameLink, Note, Sink, GAME_ADDRESS};
-use crate::settings::Settings;
-use crate::site::SiteError;
+use crate::session::End;
 use crate::{config, secret, update};
 
 /// The tray icon was clicked.
@@ -59,31 +57,6 @@ const LAST_UPLOAD_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long `cml-companion quit` waits for the running copy. Longer than the running copy itself waits.
 const QUIT_TIMEOUT: Duration = Duration::from_secs(10);
 
-// ---- What the background tasks write and the windows show ----
-
-#[derive(Default)]
-struct Shared {
-    /// None while no session runs.
-    game: Option<GameLink>,
-    settings: Option<Settings>,
-    /// Why the settings could not be read the last time.
-    settings_error: Option<SiteError>,
-    last_sent: Option<String>,
-    last_line: String,
-    /// Set when a session ends: its control, and why.
-    ended: Option<(Arc<Control>, End)>,
-    pairing: Pairing,
-    /// A message to show: title and text.
-    balloon: Option<(String, String)>,
-    importing: bool,
-    update: updates::State,
-}
-
-fn shared() -> MutexGuard<'static, Shared> {
-    static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(Mutex::default);
-    SHARED.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// The hidden main window, for the background tasks. 0 until it exists.
 static MAIN_WINDOW: AtomicUsize = AtomicUsize::new(0);
 
@@ -97,11 +70,6 @@ fn notify_window() {
 }
 
 // ---- What only the window thread uses ----
-
-struct Session {
-    control: Arc<Control>,
-    task: tokio::task::JoinHandle<()>,
-}
 
 struct Ui {
     runtime: tokio::runtime::Handle,
@@ -124,10 +92,6 @@ thread_local!(static UI: RefCell<Option<Ui>> = const { RefCell::new(None) });
 /// can call `procedure` in the middle of a call to Windows. So `f` must not call anything that talks to a window.
 fn with_ui<R>(f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     UI.with(|ui| ui.try_borrow_mut().ok()?.as_mut().map(f))
-}
-
-fn is_paired() -> bool {
-    config::load().token.is_some()
 }
 
 fn is_running() -> bool {
@@ -170,11 +134,12 @@ pub fn main() -> ExitCode {
         stage: Arc::default(),
         edge: None,
     }));
+    desktop::on_change(notify_window);
     icon::add();
     edge_screen::start_if_on();
     show_what_is_needed();
     updates::say_if_just_updated();
-    updates::start_checking(&runtime);
+    desktop::updates::start_checking(runtime.handle());
     message_loop();
     runtime.shutdown_timeout(Duration::from_secs(2));
     ExitCode::SUCCESS
@@ -185,15 +150,7 @@ pub struct OnlyCopy(HANDLE);
 
 impl OnlyCopy {
     pub fn claim() -> Option<Self> {
-        let first_try = Self::try_claim();
-        if first_try.is_some() || !updates::started_by_update() {
-            return first_try;
-        }
-        // The old copy started this one and is still closing.
-        (0..40).find_map(|_| {
-            std::thread::sleep(Duration::from_millis(500));
-            Self::try_claim()
-        })
+        desktop::updates::claim_only_copy(Self::try_claim)
     }
 
     fn try_claim() -> Option<Self> {
@@ -379,24 +336,9 @@ fn start_session(passphrase: Option<Passphrase>) {
     let Some((runtime, paused, stage)) = with_ui(|ui| (ui.runtime.clone(), ui.paused, ui.stage.clone())) else {
         return;
     };
-    let control = Arc::new(Control::new(paused, stage));
-    let game = Game { address: GAME_ADDRESS.to_owned(), passphrase, mock: false };
-    shared().game = Some(GameLink::Waiting);
-    let task_control = control.clone();
-    let task = runtime.spawn(async move {
-        let out: Sink = Arc::new(|note| {
-            take_note(note);
-            notify_window();
-        });
-        let end = session::run(config::load(), game, task_control.clone(), out).await;
-        let mut shared = shared();
-        shared.game = (end == End::Refused).then_some(GameLink::Refused);
-        shared.ended = Some((task_control, end));
-        drop(shared);
-        notify_window();
-    });
+    let session = desktop::start_session(&runtime, passphrase, paused, stage);
     let introduced = with_ui(|ui| {
-        ui.session = Some(Session { control, task });
+        ui.session = Some(session);
         std::mem::replace(&mut ui.introduced, true)
     });
     icon::update();
@@ -409,26 +351,6 @@ fn start_session(passphrase: Option<Passphrase>) {
                 "Right-click its icon for status, Pause sharing and more. If you can't see it, click ^ by the clock.";
             icon::balloon("CML Companion is running in the tray", text);
         }
-    }
-}
-
-fn take_note(note: Note) {
-    let mut shared = shared();
-    match note {
-        Note::Say(line) => shared.last_line = line,
-        Note::Game(link) => shared.game = Some(link),
-        Note::Settings(Ok(settings)) => {
-            shared.settings = Some(settings);
-            shared.settings_error = None;
-        }
-        Note::Settings(Err(error)) => {
-            if error == SiteError::NotPaired {
-                shared.settings = None;
-            }
-            shared.settings_error = Some(error);
-        }
-        Note::SettingsTooOld => shared.settings = None,
-        Note::Sent => shared.last_sent = Some(local_time()),
     }
 }
 

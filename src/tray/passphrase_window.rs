@@ -8,7 +8,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{ES_AUTOHSCROLL, ES_PASSWORD, I
 use zeroize::Zeroizing;
 
 use super::panel::{self, Kind, STATUS};
-use super::{shared, start_session, win32};
+use super::{start_session, win32};
+use crate::desktop::shared;
 use crate::secret;
 
 const INTRO: i32 = 100;
@@ -84,7 +85,7 @@ fn submit(window: HWND) {
             }
             if secret::save(&text).is_err() {
                 let line = "It works for now, but you'll be asked again next time.";
-                shared().balloon = Some(("Passphrase not saved".into(), line.into()));
+                shared().tell("Passphrase not saved", line);
             }
             win32::destroy(window);
             start_session(Some(passphrase));

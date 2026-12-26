@@ -11,6 +11,10 @@ use crate::gamelog::{self, Blueprint, Scanner, Tail};
 use crate::priority;
 use crate::site::Site;
 
+#[cfg(windows)]
+const EXAMPLE_FOLDER: &str = r"C:\Program Files\Roberts Space Industries\StarCitizen\LIVE";
+#[cfg(target_os = "linux")]
+const EXAMPLE_FOLDER: &str = "$HOME/Games/star-citizen/drive_c/Program Files/Roberts Space Industries/StarCitizen/LIVE";
 const READ_FAILED: &str = "Reading the game logs failed.";
 
 /// One full read of Game.log and the saved logs, started by the member. `folder` is where they are, if the member said so.
@@ -28,9 +32,10 @@ pub async fn import(config: Config, folder: Option<&str>, say: &(dyn Fn(String) 
         None => gamelog::find_folder(config.game_folder.as_deref()),
     };
     let Some(logs_folder) = found else {
-        return Err("Could not find Game.log. Run this again with the folder that holds it, for example:\n  \
-            cml-companion blueprints --folder \"C:\\Program Files\\Roberts Space Industries\\StarCitizen\\LIVE\""
-            .into());
+        return Err(format!(
+            "Could not find Game.log. Run this again with the folder that holds it, for example:\n  \
+            cml-companion blueprints --folder \"{EXAMPLE_FOLDER}\""
+        ));
     };
     let remembered = config::update(|c| {
         c.any_language = config.any_language;

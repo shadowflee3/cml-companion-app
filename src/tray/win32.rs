@@ -4,7 +4,6 @@ use std::cell::OnceCell;
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{GlobalFree, HWND, LPARAM, WPARAM};
-use windows_sys::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -14,9 +13,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use crate::desktop::APP_NAME;
 use crate::icon_draw::draw_icon;
-
-pub const APP_NAME: &str = "CML Companion";
 
 /// The text as Windows wants it: UTF-16 with a 0 at the end.
 pub fn wide(text: &str) -> Vec<u16> {
@@ -31,27 +29,6 @@ pub fn copy_wide(buffer: &mut [u16], text: &str) {
     buffer.fill(0);
     for (place, unit) in buffer[..room].iter_mut().zip(text.encode_utf16()) {
         *place = unit;
-    }
-}
-
-/// The text cut to at most `max` characters.
-pub fn shorten(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    text.chars().take(max.saturating_sub(1)).chain(Some('…')).collect()
-}
-
-/// The time as the member's own clock shows it, without seconds.
-pub fn local_time() -> String {
-    let mut buffer = [0u16; 64];
-    // SAFETY: the buffer and its length belong together. The other arguments may be null.
-    let length =
-        unsafe { GetTimeFormatEx(null(), TIME_NOSECONDS, null(), null(), buffer.as_mut_ptr(), buffer.len() as i32) };
-    // The length counts the 0 at the end.
-    match usize::try_from(length) {
-        Ok(length) if length > 1 => String::from_utf16_lossy(&buffer[..length - 1]),
-        _ => "now".into(),
     }
 }
 

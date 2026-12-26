@@ -1,40 +1,18 @@
 //! The window that links this PC to a CML.tools account.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{IDCANCEL, IDOK};
 
 use super::panel::{self, Kind, STATUS};
-use super::win32::{self, shorten, Look};
-use super::{notify_window, shared, with_ui};
-use crate::site::Site;
-use crate::{config, pairing};
+use super::win32::{self, Look};
+use super::with_ui;
+use crate::desktop::pair::{self, short_page, Pairing};
+use crate::desktop::{shared, shorten};
 
 const INTRO: i32 = 100;
 const CODE: i32 = 101;
-
-/// How far pairing is.
-#[derive(Clone, Default, PartialEq)]
-pub enum Pairing {
-    #[default]
-    Idle,
-    Starting,
-    Code {
-        spaced: String,
-        url: String,
-    },
-    Paired(String),
-    Failed(String),
-}
-
-/// The page where the code goes, as the button shows it: `cml.tools/pair`.
-fn short_page() -> String {
-    let site = config::load().site;
-    let host = site.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/');
-    format!("{host}/pair")
-}
 
 pub fn open() {
     let Some(window) = panel::open(Kind::Pair, "CML Companion - Pair this PC", 250) else {
@@ -59,33 +37,8 @@ pub fn open() {
 /// Asks for a code and waits for the member, in the background.
 fn start() {
     cancel();
-    let stop = Arc::new(AtomicBool::new(false));
-    let Some(runtime) = with_ui(|ui| {
-        ui.stop_pairing = Some(stop.clone());
-        ui.runtime.clone()
-    }) else {
-        return;
-    };
-    shared().pairing = Pairing::Starting;
+    with_ui(|ui| ui.stop_pairing = Some(pair::start(&ui.runtime)));
     refresh();
-    runtime.spawn(async move {
-        let report = |now: Pairing| {
-            if !stop.load(Ordering::SeqCst) {
-                shared().pairing = now;
-                notify_window();
-            }
-        };
-        let site = Site::new(&config::load());
-        let code = match pairing::start(&site).await {
-            Ok(code) => code,
-            Err(e) => return report(Pairing::Failed(e)),
-        };
-        report(Pairing::Code { spaced: code.spaced(), url: code.url.clone() });
-        match pairing::wait(&site, &code, &stop).await {
-            Ok(name) => report(Pairing::Paired(name)),
-            Err(e) => report(Pairing::Failed(e)),
-        }
-    });
 }
 
 pub fn cancel() {

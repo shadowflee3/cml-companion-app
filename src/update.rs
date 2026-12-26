@@ -1,5 +1,6 @@
 //! Updates. The app asks the site it is paired with for the newest version. A newer one is only used when it
 //! - comes from that same site over https,
+//! - is for this system,
 //! - has the size and SHA-256 that the site lists, and
 //! - carries an Ed25519 signature made with the CML signing key.
 //!
@@ -23,10 +24,22 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 /// The public half of the CML signing key. It can check signatures, not make them.
 const SIGNING_KEY: &str = "93a962bc585333261b8feddd05cfff56bf21ffe2986532082f59e9759452c129";
 
+/// Windows and Linux have their own app files. The site gets this name, and the file must begin with these bytes. The
+/// signature is for one file, so it fits only one system. This check says so before a file for the other one is put in
+/// place, whatever the site answers.
+#[cfg(windows)]
+const SYSTEM: (&str, &[u8]) = ("windows", b"MZ");
+#[cfg(target_os = "linux")]
+const SYSTEM: (&str, &[u8]) = ("linux", b"\x7fELF");
+/// What a site means that doesn't say which system a version is for. It offered no Linux files then.
+const SYSTEM_BY_DEFAULT: &str = "windows";
+
 /// What the site says about its newest version.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Release {
     pub version: String,
+    #[serde(default)]
+    system: Option<String>,
     sha256: String,
     size: u64,
     #[serde(default)]
@@ -40,6 +53,10 @@ impl Release {
     /// The text that the signature is for. It holds the version too, so an old signed file can't pose as a new one.
     fn signed_text(&self) -> String {
         format!("CML-Companion-Release\n{}\n{}", self.version, self.sha256.to_ascii_lowercase())
+    }
+
+    fn is_for_this_system(&self) -> bool {
+        self.system.as_deref().unwrap_or(SYSTEM_BY_DEFAULT) == SYSTEM.0
     }
 
     fn check_signature(&self, key: &str) -> bool {
@@ -61,6 +78,9 @@ impl Release {
         }
         if !self.check_signature(key) {
             return Err("the download is not signed with the CML key, so it was not used".into());
+        }
+        if !bytes.starts_with(SYSTEM.1) {
+            return Err("the download is not an app for this system, so it was not used".into());
         }
         Ok(())
     }
@@ -104,7 +124,11 @@ fn url(site: &str, rest: &str) -> Result<String, String> {
 
 /// The newest version on the site, if it is newer than this app.
 pub async fn check(client: &reqwest::Client, site: &str) -> Result<Option<Release>, String> {
-    let answer = client.get(url(site, "latest")?).send().await.map_err(|e| format!("could not reach {site}: {e}"))?;
+    let answer = client
+        .get(url(site, &format!("latest?system={}", SYSTEM.0))?)
+        .send()
+        .await
+        .map_err(|e| format!("could not reach {site}: {e}"))?;
     match answer.status() {
         StatusCode::OK => {}
         // The site has no version to offer.
@@ -112,7 +136,7 @@ pub async fn check(client: &reqwest::Client, site: &str) -> Result<Option<Releas
         status => return Err(format!("the site answered {status}")),
     }
     let release: Release = answer.json().await.map_err(|e| format!("unexpected answer: {e}"))?;
-    Ok(is_newer(&release.version, crate::VERSION).then_some(release))
+    Ok((release.is_for_this_system() && is_newer(&release.version, crate::VERSION)).then_some(release))
 }
 
 /// Downloads a version, checks it, and saves it next to `exe` as `<exe>.new`.
@@ -131,7 +155,7 @@ async fn download_signed_by(
     if release.size > MAX_BYTES {
         return Err("the download is too large".into());
     }
-    let url = url(site, &format!("download?version={}", release.version))?;
+    let url = url(site, &format!("download?version={}&system={}", release.version, SYSTEM.0))?;
     let mut answer = client.get(url).timeout(DOWNLOAD_TIMEOUT).send().await.map_err(failed)?;
     if answer.status() != StatusCode::OK {
         return Err(format!("download failed: the site answered {}", answer.status()));
@@ -146,8 +170,19 @@ async fn download_signed_by(
     }
     release.check_file(&bytes, key)?;
     let new = with_suffix(exe, "new");
-    std::fs::write(&new, &bytes).map_err(|e| format!("could not save the update: {e}"))?;
+    save(&new, &bytes).map_err(|e| format!("could not save the update: {e}"))?;
     Ok(new)
+}
+
+fn save(path: &Path, app: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, app)?;
+    // Linux only starts a file that is marked as a program.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
 }
 
 /// Checks a downloaded version once more, because it may have waited for the game to close, and puts it in place.
@@ -174,7 +209,6 @@ fn swap(exe: &Path, new: &Path) -> Result<(), String> {
 
 /// Removes what an earlier update left next to the app. Only the tray app does this, when it starts: a command could
 /// remove an update that the tray app is about to install.
-#[cfg(windows)]
 pub fn remove_leftovers() {
     let Ok(exe) = std::env::current_exe() else {
         return;
@@ -199,7 +233,10 @@ mod tests {
     use super::*;
     use crate::test_site::TestSite;
 
-    const APP: &[u8] = b"new app";
+    #[cfg(windows)]
+    const APP: &[u8] = b"MZ new app";
+    #[cfg(target_os = "linux")]
+    const APP: &[u8] = b"\x7fELF new app";
 
     /// A key only for these tests.
     fn test_key() -> SigningKey {
@@ -211,10 +248,15 @@ mod tests {
     }
 
     fn release(version: &str) -> Release {
+        release_of(version, APP)
+    }
+
+    fn release_of(version: &str, app: &[u8]) -> Release {
         let mut release = Release {
             version: version.into(),
-            sha256: to_hex(&Sha256::digest(APP)),
-            size: APP.len() as u64,
+            system: Some(SYSTEM.0.into()),
+            sha256: to_hex(&Sha256::digest(app)),
+            size: app.len() as u64,
             notes: String::new(),
             signature: String::new(),
         };
@@ -228,12 +270,35 @@ mod tests {
         let good = release("9.0.0");
         assert_eq!(good.check_file(APP, &key), Ok(()));
         assert!(good.check_file(APP, SIGNING_KEY).unwrap_err().contains("not signed"), "another key");
-        assert!(good.check_file(b"new apx", &key).unwrap_err().contains("checksum"));
-        assert!(good.check_file(b"new app and more", &key).unwrap_err().contains("size"));
+        let mut damaged = APP.to_vec();
+        *damaged.last_mut().unwrap() ^= 1;
+        assert!(good.check_file(&damaged, &key).unwrap_err().contains("checksum"));
+        assert!(good.check_file(&[APP, b" and more"].concat(), &key).unwrap_err().contains("size"));
         let renamed = Release { version: "9.0.1".into(), ..good.clone() };
         assert!(renamed.check_file(APP, &key).unwrap_err().contains("not signed"), "an old file as a new version");
         let unsigned = Release { signature: String::new(), ..good };
         assert!(unsigned.check_file(APP, &key).unwrap_err().contains("not signed"));
+    }
+
+    /// The site could mix up its files, or have been told to.
+    #[tokio::test]
+    async fn an_app_for_another_system_is_not_used() {
+        let other = b"#! an app for another system";
+        assert!(release_of("9.0.0", other).check_file(other, &test_public_key()).unwrap_err().contains("this system"));
+
+        let client = crate::site::http_client();
+        let answer = |system: &str| {
+            let text = format!(r#"{{"version":"9.0.0",{system}"sha256":"00","size":1}}"#);
+            TestSite::serve(Duration::ZERO, move |_| ("200 OK".into(), text.clone().into_bytes()))
+        };
+        let site = answer(&format!(r#""system":"{}","#, SYSTEM.0)).await;
+        assert!(check(&client, &site.address).await.unwrap().is_some());
+        assert_eq!(site.requests().last().unwrap().path, format!("/api/companion/latest?system={}", SYSTEM.0));
+        let site = answer(r#""system":"another","#).await;
+        assert_eq!(check(&client, &site.address).await, Ok(None));
+        // An older site only knows Windows.
+        let site = answer("").await;
+        assert_eq!(check(&client, &site.address).await.unwrap().is_some(), cfg!(windows));
     }
 
     /// The text that the signing tool and the website use. All three must stay the same.
@@ -248,6 +313,7 @@ mod tests {
     fn a_real_release_is_accepted() {
         let release = Release {
             version: "0.5.1".into(),
+            system: None,
             sha256: "e730164f5d246a780fade61e7812477816923ebe4d11be8c71be4779c39623ee".into(),
             size: 0,
             notes: String::new(),
@@ -285,7 +351,7 @@ mod tests {
         let client = crate::site::http_client();
         let key = test_public_key();
         let release = release("9.0.0");
-        for bad in [&b"new apx"[..], b"new app and much more", b""] {
+        for bad in [&b"new apx"[..], b"something that is a lot longer than the new app", b""] {
             let site = TestSite::with_file(bad).await;
             download_signed_by(&key, &client, &site.address, &release, &exe).await.unwrap_err();
         }
@@ -295,7 +361,10 @@ mod tests {
 
         let new = download_signed_by(&key, &client, &site.address, &release, &exe).await.unwrap();
         assert_eq!(std::fs::read(new).unwrap(), APP);
-        assert_eq!(site.requests().last().unwrap().path, "/api/companion/download?version=9.0.0");
+        assert_eq!(
+            site.requests().last().unwrap().path,
+            format!("/api/companion/download?version=9.0.0&system={}", SYSTEM.0)
+        );
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -305,9 +374,11 @@ mod tests {
         let exe = folder.join("app.exe");
         let new = with_suffix(&exe, "new");
         std::fs::write(&exe, "old").unwrap();
-        std::fs::write(&new, "new").unwrap();
+        save(&new, b"new").unwrap();
         swap(&exe, &new).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        #[cfg(target_os = "linux")]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&exe.metadata().unwrap().permissions()) & 0o777, 0o755);
         assert_eq!(std::fs::read(with_suffix(&exe, "old")).unwrap(), b"old");
         // Nothing to put in place: the app stays.
         swap(&exe, &new).unwrap_err();

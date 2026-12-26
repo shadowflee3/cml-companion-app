@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes THIRD-PARTY-NOTICES.txt: the packages the Windows app is built from, and their licence texts.
+"""Writes THIRD-PARTY-NOTICES.txt: the packages the app is built from, on Windows and Linux, and their licence texts.
 
 Usage: scripts/third-party-notices.py            writes the file
        scripts/third-party-notices.py --check    only says whether it is up to date
@@ -10,26 +10,28 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TARGET = "x86_64-pc-windows-gnu"
+TARGETS = {"x86_64-pc-windows-gnu": "Windows", "x86_64-unknown-linux-musl": "Linux"}
 LICENCE_NAMES = ("licen", "copying", "copyright", "notice", "unlicense")
 LINE = "=" * 78
 INTRO = """\
 THIRD-PARTY NOTICES
 
-CML Companion for Windows is built from the packages below. Each keeps its own licence. The full texts follow the list.
+CML Companion is built from the packages below. A few are only in the app for one system, and the list says which. Each
+keeps its own licence. The full texts follow the list.
 scripts/third-party-notices.py makes this file from Cargo.lock.
 """
 OTHER = """\
-The app also contains the Rust standard library (MIT OR Apache-2.0, https://github.com/rust-lang/rust) and parts of the
-MinGW-w64 runtime (https://www.mingw-w64.org), whose notice is in licenses/MINGW-W64-RUNTIME.txt.
-The setup file is made with NSIS (zlib/libpng licence, https://nsis.sourceforge.io) and contains its plug-ins.
+The app also contains the Rust standard library (MIT OR Apache-2.0, https://github.com/rust-lang/rust). On Windows it
+contains parts of the MinGW-w64 runtime (https://www.mingw-w64.org), whose notice is in licenses/MINGW-W64-RUNTIME.txt. On
+Linux it contains the C library musl (https://musl.libc.org), whose notice is in licenses/MUSL.txt.
+The setup file for Windows is made with NSIS (zlib/libpng licence, https://nsis.sourceforge.io) and contains its plug-ins.
 CIG's Star Citizen SDK has its own licence, in licenses/STAR-CITIZEN-DEVELOPER-TERMS.txt.
 """
 
 
-def packages_of_the_app():
+def packages_of_the_app(target):
     """The packages the app depends on, without the ones only used for tests or by build.rs."""
-    command = ["cargo", "metadata", "--format-version=1", "--locked", "--filter-platform", TARGET]
+    command = ["cargo", "metadata", "--format-version=1", "--locked", "--filter-platform", target]
     data = json.loads(subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True).stdout)
     packages = {package["id"]: package for package in data["packages"]}
     uses = {node["id"]: node["deps"] for node in data["resolve"]["nodes"]}
@@ -39,8 +41,16 @@ def packages_of_the_app():
         if package not in found:
             found.add(package)
             todo += [d["pkg"] for d in uses[package] if any(kind["kind"] is None for kind in d["dep_kinds"])]
-    from_registry = [packages[i] for i in found if (packages[i]["source"] or "").startswith("registry+")]
-    return sorted(from_registry, key=lambda p: (p["name"], p["version"]))
+    return {i: packages[i] for i in found if (packages[i]["source"] or "").startswith("registry+")}
+
+
+def packages_with_systems():
+    """Each package once, with the system it is only used on, or None when both use it."""
+    of = {system: packages_of_the_app(target) for target, system in TARGETS.items()}
+    every = {i: package for packages in of.values() for i, package in packages.items()}
+    for i, package in sorted(every.items(), key=lambda entry: (entry[1]["name"], entry[1]["version"])):
+        systems = [system for system in of if i in of[system]]
+        yield package, systems[0] if len(systems) == 1 else None
 
 
 def licence_files(package):
@@ -50,9 +60,10 @@ def licence_files(package):
 
 def notices():
     listing, texts, without = [], {}, []
-    for package in packages_of_the_app():
+    for package, only_on in packages_with_systems():
         name = f"{package['name']} {package['version']}"
-        listing.append(f"- {name}: {package['license']} - {package['repository']}")
+        where = f" (only in the {only_on} app)" if only_on else ""
+        listing.append(f"- {name}{where}: {package['license']} - {package['repository']}")
         files = licence_files(package)
         if not files:
             without.append(name)

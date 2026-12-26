@@ -1,4 +1,4 @@
-# Checks the code, builds the Windows files, and tries them on Windows. The build prints the SHA-256 of the files, so
+# Checks the code, builds the files for Windows and Linux, and tries them there. The build prints the SHA-256 of the files, so
 # anyone can compare it with a download. Nothing is signed or published here, and no secrets are used. Releases are
 # published by publish.yml, when a maintainer starts it.
 name: Build
@@ -32,23 +32,33 @@ jobs:
           cargo audit --deny warnings
 
   build:
-    name: Build for Windows
+    name: Build for Windows and Linux
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler gcc-mingw-w64-x86-64 nsis
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler gcc-mingw-w64-x86-64 nsis musl-tools
       - name: Tool versions
         run: |
           rustc --version
-          dpkg-query -W protobuf-compiler nsis gcc-mingw-w64-x86-64 mingw-w64-x86-64-dev binutils-mingw-w64-x86-64
+          dpkg-query -W protobuf-compiler nsis musl-tools gcc-mingw-w64-x86-64 mingw-w64-x86-64-dev binutils-mingw-w64-x86-64
       - name: Build and print the SHA-256
-        run: scripts/build-windows.sh
+        run: |
+          scripts/build-windows.sh
+          scripts/build-linux.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cml-companion-windows
-          path: dist/
+          path: |
+            dist/*.exe
+            dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cml-companion-linux
+          path: |
+            dist/*linux*
+            dist/SHA256SUMS.txt
       - name: Check the next release, if one is prepared
         run: scripts/check-release.sh --if-prepared
       - name: Build the tests for Windows
@@ -62,6 +72,26 @@ jobs:
         with:
           name: windows-tests
           path: windows-tests/
+
+  linux:
+    name: Try it on Linux
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cml-companion-linux
+          path: dist
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dbus gnome-keyring libsecret-tools python3-dbus python3-gi desktop-file-utils
+      - name: Install, use and remove the app
+        run: |
+          mkdir app
+          tar -xzf dist/CML-Companion-*-linux-x86_64.tar.gz -C app
+          cmp app/cml-companion/cml-companion dist/cml-companion-linux
+          dbus-run-session -- /usr/bin/python3 scripts/test-on-linux.py app/cml-companion/cml-companion
 
   windows:
     name: Try it on Windows

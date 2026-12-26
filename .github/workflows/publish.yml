@@ -1,5 +1,5 @@
 # Publishes a prepared version under Releases. It only runs when a maintainer presses "Run workflow". It uses no stored
-# secrets: the signature was made elsewhere, with a key that isn't on GitHub, and is only checked here.
+# secrets: the signatures were made elsewhere, with a key that isn't on GitHub, and are only checked here.
 # It stops before publishing if anything in scripts/check-release.sh is wrong.
 name: Publish release
 on:
@@ -35,10 +35,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler gcc-mingw-w64-x86-64 nsis
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler gcc-mingw-w64-x86-64 nsis musl-tools
       - name: Build and print the SHA-256
-        run: scripts/build-windows.sh
-      - name: Check the build, the signature and the changelog
+        run: |
+          scripts/build-windows.sh
+          scripts/build-linux.sh
+      - name: Check the build, the signatures and the changelog
         run: scripts/check-release.sh
       - name: Collect the files
         id: version

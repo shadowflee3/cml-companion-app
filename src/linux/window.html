@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>CML Companion</title>
+<link rel="icon" href="/icon.svg">
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; min-height: 100vh; background: #0f1722; color: #dbe3ee; font: 16px/1.5 system-ui, sans-serif }
+  main { max-width: 34rem; margin: 0 auto; padding: 2rem 1rem }
+  header { display: flex; align-items: center; gap: .75rem; margin-bottom: 1rem }
+  header img { width: 2.5rem; height: 2.5rem }
+  h1 { font-size: 1.25rem; margin: 0 }
+  h2 { font-size: 1.05rem; margin: 0 0 .5rem }
+  p { margin: 0 0 .75rem; white-space: pre-line }
+  ol { margin: 0 0 .75rem; padding-left: 1.25rem }
+  section { background: #182436; border-radius: .75rem; padding: 1rem; margin-bottom: 1rem }
+  #status { border-left: .3rem solid #96a0b2 }
+  #status.sharing { border-color: #40c8ec }
+  #status.needs_you { border-color: #f5aa28 }
+  #status p { margin: 0 }
+  #status p:first-child, #message h2 { font-weight: 600 }
+  .code { font: 700 2.25rem/1.2 ui-monospace, monospace; text-align: center; letter-spacing: .1em; margin: 1rem 0 }
+  .problem { color: #ffb3a7 }
+  button { font: inherit; color: inherit; background: #26364e; border: 1px solid #3b4f6d; border-radius: .5rem; min-height: 2.75rem; padding: .5rem 1rem; cursor: pointer }
+  button:hover { background: #30435f }
+  button.main { background: #40c8ec; border-color: #40c8ec; color: #0b1420; font-weight: 600 }
+  button.main:hover { background: #6ad6f2 }
+  button:disabled { opacity: .5; cursor: default }
+  :focus-visible { outline: 2px solid #fff; outline-offset: 2px }
+  .row { display: flex; flex-wrap: wrap; gap: .5rem }
+  input { font: inherit; color: inherit; background: #0f1722; border: 1px solid #3b4f6d; border-radius: .5rem; min-height: 2.75rem; width: 100%; padding: .5rem .75rem; margin-bottom: .75rem }
+  #menu { display: grid; gap: .5rem }
+  #menu button { text-align: left; display: flex; justify-content: space-between; gap: 1rem }
+  #menu .space { height: .25rem }
+  #menu p { margin: 0; color: #a9b5c6 }
+  .state { color: #a9b5c6 }
+  .on .state { color: #40c8ec }
+  footer { color: #a9b5c6; font-size: .875rem }
+  [hidden], .problem:empty { display: none !important }
+</style>
+<main>
+  <header><img src="/icon.svg" alt=""><h1 id="name">CML Companion</h1></header>
+  <section id="panel" hidden></section>
+  <section id="message" role="status" hidden></section>
+  <section id="status"></section>
+  <section id="menu"></section>
+  <footer id="note">Starting…</footer>
+</main>
+<script src="/window.js"></script>
+</html>

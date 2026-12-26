@@ -59,7 +59,6 @@ pub enum GameLink {
 }
 
 /// What the loop reports to whoever started it. The commands only use `Say`.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub enum Note {
     /// A line for the member to read.
     Say(String),
@@ -96,7 +95,6 @@ impl Control {
         self.changed.notify_one();
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn set_paused(&self, paused: bool) {
         if paused {
             self.pauses.fetch_add(1, Ordering::SeqCst);

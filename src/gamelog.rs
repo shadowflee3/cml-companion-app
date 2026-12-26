@@ -107,7 +107,11 @@ fn is_english_heading(heading: &str) -> bool {
         && ["received", "acquired", "unlocked", "learned"].iter().any(|word| heading.contains(word))
 }
 
+/// The game's versions that have a folder of their own.
+const CHANNELS: [&str; 3] = ["LIVE", "HOTFIX", "PTU"];
+
 /// The usual install folders.
+#[cfg(windows)]
 fn usual_folders() -> impl Iterator<Item = PathBuf> {
     const DRIVES: [&str; 5] = ["C:", "D:", "E:", "F:", "G:"];
     const FOLDERS: [&str; 4] = [
@@ -116,12 +120,19 @@ fn usual_folders() -> impl Iterator<Item = PathBuf> {
         r"\Games\Roberts Space Industries\StarCitizen",
         r"\StarCitizen",
     ];
-    const CHANNELS: [&str; 3] = ["LIVE", "HOTFIX", "PTU"];
     DRIVES.into_iter().flat_map(|drive| {
         FOLDERS.into_iter().flat_map(move |folder| {
             CHANNELS.into_iter().map(move |channel| PathBuf::from(format!(r"{drive}{folder}\{channel}")))
         })
     })
+}
+
+/// The folder of the game that runs now, and the usual install folders. See prefixes.rs.
+#[cfg(target_os = "linux")]
+fn usual_folders() -> impl Iterator<Item = PathBuf> {
+    let installs = crate::prefixes::game_folders().into_iter();
+    let usual = installs.flat_map(|install| CHANNELS.map(|channel| install.join(channel)));
+    crate::prefixes::running_game().into_iter().chain(usual)
 }
 
 /// The folder that holds Game.log. Of the usual ones and the saved one, this is the one that the game wrote to last.
