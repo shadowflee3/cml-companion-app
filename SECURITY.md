@@ -49,8 +49,8 @@ SDK](https://github.com/cig-oss/starcitizen-sdk/blob/main/SECURITY.md).
 - **Windows looks for some system files next to a program first.** If you run the app from a folder where other
   downloads land, a harmful file there could be loaded with it. The setup file installs the app in a folder of its own.
 - **On Linux, programs that run as you can see the address of the page while the browser opens it.** They could open the
-  page before the browser does. You would notice, because your page then says that it is an old one. They could also ask
-  an unlocked keyring for the passphrase, as for any other password in it.
+  page before the browser does. You would notice, because your page then says that it is an old one. They could also ask an
+  unlocked keyring for the passphrase, as for any other password in it.
 - **Removing a PC here doesn't tell the site.** After **Unpair this PC**, also remove the PC on My profile.
 - **`cml-companion run --mock <handle>`** sends a made-up test flight to your own account, if this PC is paired and
   sharing is on. It is there for testing.

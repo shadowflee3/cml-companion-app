@@ -159,6 +159,8 @@ sends 20 full frames a second, as Star Citizen does. A gaming PC is faster than 
 - With blueprint import on, the app reads your old game logs once after it starts. That is the only time it uses the
   disk much. It does so at the lowest priority, so the game goes first.
 - The threads that read and send data also have a lower priority than the game.
+- An open Edge screen adds about 1% of one core for the app, measured on Linux with the same stand-in. The browser that
+  shows the page needs some too. While the Edge screen is off, it costs nothing.
 - Turning on **Game Telemetry** makes Star Citizen itself do some work. This can't be measured without the game. To see
   it on your PC, note your frame rate in the same place three times: with Game Telemetry off, with it on, and with it on
   and this app running.
