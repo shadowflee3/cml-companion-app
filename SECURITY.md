@@ -17,7 +17,13 @@ SDK](https://github.com/cig-oss/starcitizen-sdk/blob/main/SECURITY.md).
 - The passphrase only goes to an address on this PC.
 - An update must be newer, match the listed size and SHA-256, and carry an Ed25519 signature over the version and the
   SHA-256. The public key is in `src/update.rs`.
+- Windows and Linux updates have a signature each. The app also refuses a file that is not a program for its own system.
 - It runs without admin rights.
+- **On Linux, the passphrase is only saved in the desktop's keyring**, never in a file. While it is typed, it goes from
+  the page in your browser to the app on `127.0.0.1`. The page can't read it back.
+- **On Linux, that page is served by the app itself**, to `127.0.0.1` only, at a port that changes with each start. The
+  address that the app opens has a 256-bit key that works once, within two minutes. The page trades it for another key,
+  which every request needs. Requests that come from another website are refused, and no other page may frame this one.
 - **The Edge screen**, off by default, is a small web server that only listens on `127.0.0.1`. Each request must be
   addressed to `127.0.0.1` itself and carry the 256-bit key from your link, and a request that a browser marks as coming
   from another page is refused. So a website that is open on your PC can neither read your ship nor press anything, also
@@ -40,6 +46,9 @@ SDK](https://github.com/cig-oss/starcitizen-sdk/blob/main/SECURITY.md).
   on your PC that takes the game's port (2942) before the game does could get the telemetry passphrase.
 - **Windows looks for some system files next to a program first.** If you run the app from a folder where other
   downloads land, a harmful file there could be loaded with it. The setup file installs the app in a folder of its own.
+- **On Linux, programs that run as you can see the address of the page while the browser opens it.** They could open the
+  page before the browser does. You would notice, because your page then says that it is an old one. They could also ask an
+  unlocked keyring for the passphrase, as for any other password in it.
 - **Removing a PC here doesn't tell the site.** After **Unpair this PC**, also remove the PC on My profile.
 - **`cml-companion run --mock <handle>`** sends a made-up test flight to your own account, if this PC is paired and
   sharing is on. It is there for testing.

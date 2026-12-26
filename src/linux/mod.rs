@@ -121,8 +121,11 @@ async fn run(background: bool) -> std::io::Result<()> {
 
     // The desktop sends one of these at sign-out, and a terminal sends one after Ctrl+C.
     let (mut end, mut interrupt) = (signal(SignalKind::terminate())?, signal(SignalKind::interrupt())?);
-    while !app.quits {
+    loop {
         app.refresh().await;
+        if app.quits {
+            break;
+        }
         tokio::select! {
             Some(event) = received.recv() => app.on_event(event),
             _ = end.recv() => app.quits = true,
@@ -204,9 +207,9 @@ impl App {
 
     // ---- What the member sees ----
 
-    /// Shows what the background tasks wrote to `Shared`, and what the last event changed.
+    /// Shows what the background tasks wrote to `Shared`, and what the last event changed. Installs a waiting update.
     async fn refresh(&mut self) {
-        if self.install_update_if_ready() {
+        if self.quits || self.install_update_if_ready() {
             return;
         }
         let ended = shared().ended.take();
@@ -619,7 +622,7 @@ impl App {
 
     /// Puts a downloaded version in place and starts it. True when this copy has to quit for it.
     fn install_update_if_ready(&mut self) -> bool {
-        let busy = !matches!(self.panel, Panel::Nothing | Panel::EdgeLink);
+        let busy = self.window.is_open() && !matches!(self.panel, Panel::Nothing | Panel::EdgeLink);
         let Some(ready) = updates::take_ready(busy) else {
             return false;
         };

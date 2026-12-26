@@ -16,14 +16,18 @@ const LABEL: &str = "CML Companion: Star Citizen telemetry passphrase";
 const ATTRIBUTES: [(&str, &str); 2] = [("application", "cml-companion"), ("type", "telemetry-passphrase")];
 /// Time for the member to unlock the keyring.
 const PATIENCE: Duration = Duration::from_secs(120);
-/// KWallet only offers the Secret Service once it runs. This name starts it.
-const KWALLET: &str = "org.kde.secretservicecompat";
+/// KWallet only offers the Secret Service once it runs. These names start it, in new and in older versions of Plasma.
+const KWALLET: [&str; 3] = ["org.kde.secretservicecompat", "org.kde.kwalletd6", "org.kde.kwalletd5"];
 
 /// Err holds a reason that fits after "Passphrase not saved:".
 pub fn save(passphrase: &str) -> Result<(), String> {
     wait_for(async {
         let keyring = connect().await?;
-        let folder = keyring.get_default_collection().await?;
+        let folder = match keyring.get_default_collection().await {
+            // The first program that saves something here. The keyring asks the member for a new password.
+            Err(Error::NoResult) => keyring.create_collection("Default", "default").await?,
+            folder => folder?,
+        };
         folder.unlock().await?;
         folder.create_item(LABEL, ATTRIBUTES.into(), passphrase.trim().as_bytes(), true, "text/plain").await?;
         Ok(())
@@ -61,14 +65,21 @@ pub fn forget() {
 }
 
 async fn connect() -> Result<SecretService<'static>, Error> {
-    let first_try = SecretService::connect(EncryptionType::Dh).await;
-    if first_try.is_ok() {
-        return first_try;
+    let mut result = SecretService::connect(EncryptionType::Dh).await;
+    if result.is_ok() {
+        return result;
     }
     let bus = zbus::Connection::session().await?;
     let starter = zbus::fdo::DBusProxy::new(&bus).await?;
-    starter.start_service_by_name(KWALLET.try_into()?, 0).await?;
-    SecretService::connect(EncryptionType::Dh).await
+    for name in KWALLET {
+        if starter.start_service_by_name(name.try_into()?, 0).await.is_ok() {
+            result = SecretService::connect(EncryptionType::Dh).await;
+            if result.is_ok() {
+                break;
+            }
+        }
+    }
+    result
 }
 
 /// Runs this on a thread of its own, because the caller may already be part of a tokio runtime.

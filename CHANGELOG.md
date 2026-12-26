@@ -1,5 +1,13 @@
 # Changes
 
+## 0.7.0 (December 26, 2026)
+
+- New: the app runs on Linux, with the same choices as on Windows. It is one file for every distribution, installs with
+  one command and needs no admin rights. See "On Linux" in the README for what has been tried and what hasn't.
+- Windows and Linux updates each have their own file and signature. The app says which system it runs on when it looks
+  for an update.
+- Nothing else changes for Windows.
+
 ## 0.6.0 (December 26, 2026)
 
 - New: **Edge screen on this PC** in the tray menu, off until you turn it on. It shows a page for a touch screen, such as

@@ -1,8 +1,8 @@
 [package]
 name = "cml-companion"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
-description = "CML Companion: reads Star Citizen's official game telemetry on your PC and, with your opt-in, sends it to CML.tools. On Windows it runs in the system tray."
+description = "CML Companion: reads Star Citizen's official game telemetry on your PC and, with your opt-in, sends it to CML.tools. For Windows and Linux."
 license = "MIT"
 repository = "https://github.com/shadowflee3/cml-companion-app"
 publish = false

@@ -2,9 +2,9 @@
 
 [![Build](https://github.com/shadowflee3/cml-companion-app/actions/workflows/build.yml/badge.svg)](https://github.com/shadowflee3/cml-companion-app/actions/workflows/build.yml)
 
-CML Companion is a small Windows app for members of CML, a Star Citizen org. It reads the game data that Star Citizen
-offers on your own PC and, if you say yes, sends it to [cml.tools](https://cml.tools). The org uses it during ops to see
-who is flying what, whose ship is damaged and who needs a rescue.
+CML Companion is a small app for members of CML, a Star Citizen org. It runs on Windows and Linux. It reads the game
+data that Star Citizen offers on your own PC and, if you say yes, sends it to [cml.tools](https://cml.tools). The org
+uses it during ops to see who is flying what, whose ship is damaged and who needs a rescue.
 
 The code is here so that you, or someone you trust, can check what the app does before you run it.
 
@@ -13,15 +13,19 @@ Imperium Games.
 
 ## Set it up
 
-1. Get `CML-Companion-Setup-<version>.exe` from [Releases](https://github.com/shadowflee3/cml-companion-app/releases)
-   and run it. It installs for your Windows account only and needs no admin rights.
+1. Get the app from [Releases](https://github.com/shadowflee3/cml-companion-app/releases). It installs for your account
+   only and needs no admin rights.
+   - **Windows:** run `CML-Companion-Setup-<version>.exe`.
+   - **Linux:** unpack `CML-Companion-<version>-linux-x86_64.tar.gz`, open a terminal in the new folder and run
+     `./cml-companion install`.
 2. In Star Citizen, open **Options > Comms, FOIP, VR & Head Tracking** and turn on **Game Telemetry**.
 3. The app shows a code. Open [cml.tools/pair](https://cml.tools/pair), sign in with Discord, read what is shared, and
    type the code.
 4. Copy **Game Telemetry Passphrase** from the same options page into the app. The game makes this password so that only
    the apps you choose can read its data. The app never sends it anywhere but to the game.
 
-The app then sits in the tray, next to the clock. Right-click its icon for everything else.
+The app then sits in the tray, next to the clock. Right-click its icon for everything else. If your Linux desktop has no
+tray, see [below](#on-linux).
 
 ## What it reads on your PC
 
@@ -30,7 +34,9 @@ The app then sits in the tray, next to the clock. Right-click its icon for every
 - **`Game.log`**, a text file the game writes, and the older logs next to it. The app checks where they are, but only
   opens them if you turn on blueprint import or the kill feed.
 - **Your PC's name**, so you can tell your PCs apart on your profile.
-- **Its own settings**, in `%APPDATA%\CML Companion`.
+- **Its own settings**, in `%APPDATA%\CML Companion` on Windows and `~/.config/CML Companion` on Linux.
+- **On Linux, also the list of your running programs and the folders where game launchers keep Star Citizen.** That is
+  how it finds `Game.log`. Nothing of this is sent. `src/prefixes.rs` has the list of folders.
 
 It doesn't read the game's memory or ask for your RSI password. It never does anything in the game by itself. The only
 way it can press something is a button that you touch on the Edge screen, described below. That is off until you turn it
@@ -63,6 +69,30 @@ telemetry on the player's own PC unless CIG's documentation allows a transfer, a
 board like this one does pool it. CIG could object to that. The pairing page on cml.tools tells you about this risk
 before you tick the box.
 
+## On Linux
+
+Star Citizen has no Linux version. Players run the Windows version with Wine or Proton, for example with the
+[LUG Helper](https://github.com/starcitizen-lug/lug-helper). This app is a native Linux program next to it. Wine shares
+the PC's own network, so the app reaches the game's telemetry at `127.0.0.1`, as on Windows.
+
+**What has been tried:** the app with a stand-in for the game that runs under Wine, its tray icon on KDE Plasma 5,
+GNOME 46 and Xfce, and saving the passphrase in GNOME Keyring and KWallet. **What hasn't:** the real game, a real Steam
+Deck, and Plasma 6. Please open an [issue](https://github.com/shadowflee3/cml-companion-app/issues) if something
+doesn't work for you.
+
+- **It is one file without dependencies**, for any distribution on a 64-bit Intel or AMD PC. It goes to
+  `~/.local/bin/cml-companion`, so it also works where the system can't be changed, as on SteamOS.
+- **No tray?** GNOME only has one with the
+  [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). Without it, open **CML
+  Companion** from your list of apps. Its page has everything that the tray menu has.
+- **The windows of the app are pages in your browser.** The app itself serves them, to this PC only.
+- **The passphrase is saved in your desktop's keyring**, such as GNOME Keyring or KWallet. If there is none, the app
+  asks for the passphrase each time it starts. It never writes it to a file. If KDE asks you to create a wallet, pick
+  **Classic**, unless you already use GPG.
+- **On a Steam Deck** it runs in desktop mode. Game mode has no tray and doesn't start other programs at sign-in.
+- **The game's log isn't found?** Choose the folder yourself: `cml-companion blueprints --folder <your LIVE folder>`.
+- `cml-companion help` lists what it can do without a desktop.
+
 ## The Edge screen: buttons for your own ship
 
 Version 0.6.0 and newer can show a page on a small touch screen next to your monitor, such as a Corsair Xeneon Edge. It
@@ -71,6 +101,7 @@ quantum jump and so on.
 
 1. Right-click the tray icon and tick **Edge screen on this PC**. The app copies a link.
 2. In iCUE, add a widget that shows a web page to your screen, and paste the link. A browser on the same PC works too.
+   There is no iCUE for Linux, so use a browser window on the touch screen there.
 3. For the buttons, set **Game Telemetry Actions** to **Yes** in Star Citizen, on the page with the other telemetry
    options. It is off by default.
 
@@ -98,9 +129,11 @@ Untick **Edge screen on this PC** to close it. The page then stops at once.
   PC. Then remove the PC on **My profile** too, so that the token stops working on the site.
 - **On the site:** **My profile** on cml.tools can turn sharing off, remove a PC, and delete all your telemetry. The app
   notices a change within about a minute. If it can't read your settings for 90 seconds, it stops sending until it can.
-- **Remove the app:** use Windows **Settings > Apps**. The uninstaller asks if your settings should go too. If you only
-  have the `.exe`: untick **Start with Windows**, choose **Unpair this PC** and then **Quit**, and delete the `.exe` and
-  the folder `%APPDATA%\CML Companion`.
+- **Remove the app from Windows:** use **Settings > Apps**. The uninstaller asks if your settings should go too. If you
+  only have the `.exe`: untick **Start with Windows**, choose **Unpair this PC** and then **Quit**, and delete the
+  `.exe` and the folder `%APPDATA%\CML Companion`.
+- **Remove the app from Linux:** run `~/.local/bin/cml-companion uninstall --settings`. Without `--settings`, it keeps
+  your settings and the saved passphrase.
 
 ## What it costs your PC
 
@@ -124,6 +157,7 @@ sends 20 full frames a second, as Star Citizen does. A gaming PC is faster than 
 
 The app installs its own updates while it isn't connected to Star Citizen. An update must come from the site you paired
 with and carry a signature made with CML's private key. That key isn't on the website and isn't in this repository.
+Windows and Linux have a file and a signature each.
 
 To decide for yourself, right-click the tray icon and untick **Install updates automatically**. The app then only tells
 you when there is a new version.
@@ -133,22 +167,30 @@ you when there is a new version.
 **Version 0.5.1 and older** were built before this repository existed, from slightly older code. They can't be matched
 to it.
 
-**From version 0.5.2**, the build gives the same file every time, so anyone can compare:
+**From version 0.5.2**, the build gives the same file every time, so anyone can compare. (The Linux app starts with
+version 0.7.0.)
 
-1. On your PC, open PowerShell and get the fingerprint (SHA-256) of the app you have:
+1. Get the fingerprint (SHA-256) of the app you have. On Windows, in PowerShell:
 
    ```
    Get-FileHash "$env:LOCALAPPDATA\Programs\CML Companion\cml-companion.exe"
    ```
 
+   On Linux:
+
+   ```
+   sha256sum ~/.local/bin/cml-companion
+   ```
+
 2. Compare it with `SHA256SUMS.txt` under that version in
-   [Releases](https://github.com/shadowflee3/cml-companion-app/releases). Capital and small letters don't matter.
+   [Releases](https://github.com/shadowflee3/cml-companion-app/releases). The installed Linux app is
+   `cml-companion-linux` in that list. Capital and small letters don't matter.
 3. That only shows that you have the released file. To see that the released file was made from this code, build that
    version yourself, as described below. Or look under **Actions**, where GitHub built it and printed the same
    fingerprints: in the **Build** run of 0.5.2, and in the **Publish release** run of every version after it.
 
-The match needs the same tools: Ubuntu 24.04 with its `mingw-w64`, `protobuf-compiler` and `nsis` packages. If Ubuntu
-updates those, the fingerprint can change even though the code didn't.
+The match needs the same tools: Ubuntu 24.04 with its `mingw-w64`, `protobuf-compiler`, `nsis` and `musl-tools`
+packages. If Ubuntu updates those, the fingerprint can change even though the code didn't.
 
 Windows may say that the publisher is unknown. The app doesn't have a paid Microsoft code-signing certificate.
 
@@ -157,10 +199,10 @@ Windows may say that the publisher is unknown. The app doesn't have a paid Micro
 This is how it works after 0.5.2:
 
 1. A new version is prepared in the open, in a folder `releases/<version>`. It holds the notes, the expected
-   fingerprints and the signature. The signature is made elsewhere, because the signing key isn't on GitHub.
+   fingerprints and the signatures. These are made elsewhere, because the signing key isn't on GitHub.
 2. A maintainer starts **Publish release** under **Actions** by hand. Nothing else starts it.
-3. GitHub builds the app from this code. It only publishes if that build has the expected fingerprints, the signature
-   fits this file and this version, the changelog has the version and its date, and the version isn't out yet
+3. GitHub builds the app from this code. It only publishes if that build has the expected fingerprints, the signatures
+   fit these files and this version, the changelog has the version and its date, and the version isn't out yet
    (`scripts/check-release.sh`).
 
 An installed app doesn't update from GitHub. It gets the version once CML also puts it on cml.tools.
@@ -170,13 +212,15 @@ An installed app doesn't update from GitHub. It gets the version once CML also p
 On Ubuntu 24.04, with [rustup](https://rustup.rs) installed:
 
 ```
-sudo apt-get install protobuf-compiler gcc-mingw-w64-x86-64 nsis
+sudo apt-get install protobuf-compiler gcc-mingw-w64-x86-64 nsis musl-tools
 scripts/build-windows.sh
+scripts/build-linux.sh
 ```
 
-The app and the setup file are then in `dist/`. The build works in `/tmp/cml-companion-build`, and empties that folder
-and `dist/` first. It downloads CIG's Star Citizen SDK from [their GitHub](https://github.com/cig-oss/starcitizen-sdk).
-No SDK code is copied into this repository.
+The app and the setup file for Windows, and the app and its archive for Linux, are then in `dist/`. Each script also
+works alone, but the Windows one empties `dist/` first. They work in `/tmp/cml-companion-build` and
+`/tmp/cml-companion-build-linux`. The build downloads CIG's Star Citizen SDK from [their
+GitHub](https://github.com/cig-oss/starcitizen-sdk). No SDK code is copied into this repository.
 
 An app you built yourself also installs CML's official updates. Turn automatic updates off to keep your own build.
 
@@ -192,15 +236,19 @@ Start with these:
 | `src/tracker.rs`, `src/snapshot.rs` | Turn the game's data into events and a status |
 | `src/gamelog.rs`, `src/kills.rs`, `src/blueprints.rs` | Read blueprint and death lines from `Game.log` |
 | `src/site.rs`, `src/pairing.rs` | Every request to the site, apart from updates |
-| `src/update.rs`, `src/tray/updates.rs` | Check and install updates |
+| `src/update.rs`, `src/desktop/updates.rs` | Check and install updates |
 | `src/address.rs` | Which addresses the app may talk to |
-| `src/secret.rs`, `src/config.rs` | What is saved on your PC |
+| `src/secret/`, `src/config.rs` | What is saved on your PC |
 | `src/priority.rs` | Lets the game and other programs go first |
 | `src/edge/mod.rs` | The Edge screen. `Stage::press` is the only function that presses something in the game |
 | `src/edge/actions.rs` | What may be pressed |
 | `src/edge/http.rs` | The small web server for that page, and who may use it |
 | `src/edge/page.js` | Runs in the page. Passes readings to it, and touches back |
-| `src/tray/` | The tray icon, its menu and the two windows |
+| `src/desktop/` | What the tray menu offers and does, for both systems |
+| `src/tray/` | Windows: the tray icon and the two windows |
+| `src/linux/` | Linux: the tray icon, the page in the browser, installing and starting at sign-in |
+| `src/linux/window.rs` | The small web server for that page, and who may use it |
+| `src/prefixes.rs` | Linux: where the game may be |
 
 To see what the app would send, without the game and without sending it:
 
@@ -212,9 +260,9 @@ That prints the telemetry of a scripted test flight, with location and health on
 blueprint import: for those, see `event` in `src/kills.rs` and `add_blueprints` in `src/site.rs`.
 
 `scripts/check.sh` runs the formatting check, the lints, the tests, a check of the licence list and a test of the script
-that checks a release. GitHub does the same after every change. It also sets the finished app up on Windows and uses it
-against a stand-in for cml.tools (`scripts/test-on-windows.ps1`), and measures what it costs
-(`scripts/measure-on-windows.ps1`).
+that checks a release. GitHub does the same after every change. It also sets the finished apps up on Windows and Linux
+and uses them against a stand-in for cml.tools (`scripts/test-on-windows.ps1`, `scripts/test-on-linux.py`), and measures
+what the app costs on Windows (`scripts/measure-on-windows.ps1`).
 
 The tests use a stand-in for the game too. Star Citizen itself can't run there, so how the app works with the real game
 is only tested by hand.

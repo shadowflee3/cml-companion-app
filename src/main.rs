@@ -58,7 +58,7 @@ use linux as screen;
 use tray as screen;
 
 #[cfg(not(any(windows, target_os = "linux")))]
-compile_error!("CML Companion runs on Windows and Linux, as Star Citizen does.");
+compile_error!("CML Companion runs on Windows and Linux.");
 
 #[cfg(test)]
 mod test_site;

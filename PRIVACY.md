@@ -12,9 +12,9 @@ The app has no ads, no analytics and no other server.
 
 | When | What is sent |
 |---|---|
-| The pairing window opens. It opens by itself when you start the app and haven't paired yet | PC name (`COMPUTERNAME`, up to 64 characters) and app version. After that, the pairing code and a one-time secret every 3 seconds, for up to 10 minutes |
+| The pairing window opens. It opens by itself when you start the app and haven't paired yet | PC name (`COMPUTERNAME` on Windows, the host name on Linux, up to 64 characters) and app version. After that, the pairing code and a one-time secret every 3 seconds, for up to 10 minutes |
 | Paired and running with the passphrase entered, also while paused | A request for your settings, every 20 to 60 seconds, with this PC's token and the app version |
-| 20 seconds after start, then every 6 hours. Every 5 minutes after a failed check, or while an update waits until the app isn't connected to the game | A request for the newest app version. This also happens before you pair, and with automatic updates off |
+| 20 seconds after start, then every 6 hours. Every 5 minutes after a failed check, or while an update waits until the app isn't connected to the game | A request for the newest app version, which says if you have Windows or Linux. This also happens before you pair, and with automatic updates off |
 | An update is installed | A request for the new app file |
 | You turned on the Edge screen, and its page opens or its address stopped working | A request for a new address for that page, with this PC's token |
 
@@ -92,21 +92,26 @@ This is the page with buttons for your own ship, for a touch screen on this PC.
 - Your aUEC balance and CrimeStat. The game includes them in its data; `src/privacy.rs` removes them.
 - The game's telemetry passphrase.
 - Any other line of `Game.log`.
+- On Linux, the names of your running programs and folders. The app only looks through them to find the game.
 - New fields that CIG adds to the game later. The app only knows the fields of the SDK version it was built with.
 
 ## What stays on your PC
 
-In `%APPDATA%\CML Companion`:
+In `%APPDATA%\CML Companion` on Windows, and `~/.config/CML Companion` on Linux:
 
 | File | What is in it |
 |---|---|
 | `config.json` | Site address, this PC's token, your handle, the game folder, your choices, and the key in the link of the Edge screen, which is only of use on this PC. The token isn't encrypted. It can read your sharing settings, send data as you, and open your side screen on cml.tools, but it can't sign in to your account |
 | `config.lock`, `config.new` | An empty file, and a copy of `config.json` that is only there while it is being saved |
-| `passphrase.bin` | The game's telemetry passphrase, encrypted by Windows for your account |
+| `passphrase.bin`, only on Windows | The game's telemetry passphrase, encrypted by Windows for your account |
 | `kill-lines-unread.txt` | Up to 50 death lines the app couldn't read. Never sent |
 
+On Linux the passphrase is in your desktop's keyring, as "CML Companion: Star Citizen telemetry passphrase". Without a
+keyring, it isn't saved.
+
 **Start with Windows** adds one entry to your account's `Run` list in the registry. It is ticked at the end of the
-setup, so untick it there or in the tray menu if you don't want it.
+setup, so untick it there or in the tray menu if you don't want it. On Linux, `cml-companion install` turns **Start when
+I sign in** on, which adds the file `cml-companion.desktop` to `~/.config/autostart`.
 
 **Unpair this PC** deletes the token, your handle, the passphrase, the key of the Edge screen and the unread
 death lines. The site isn't told. To make the token useless there as well, remove this PC on **My profile**.

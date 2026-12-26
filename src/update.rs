@@ -5,7 +5,7 @@
 //! - carries an Ed25519 signature made with the CML signing key.
 //!
 //! The private half of that key is kept away from the website, so someone who breaks into the website can't push a fake
-//! app. When updates are looked for and installed is in tray/updates.rs.
+//! app. When updates are looked for and installed is in desktop/updates.rs.
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};

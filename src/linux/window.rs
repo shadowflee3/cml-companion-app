@@ -80,6 +80,11 @@ impl Window {
         address
     }
 
+    /// The page is open in a browser.
+    pub fn is_open(&self) -> bool {
+        self.inside.view.receiver_count() > 0
+    }
+
     pub fn show(&self, view: &Value) {
         let view = view.to_string() + "\n";
         self.inside.view.send_if_modified(|shown| {
@@ -154,7 +159,12 @@ async fn answer(mut socket: TcpStream, port: u16, inside: Arc<Inside>) -> std::i
             }
         }
         _ if !request.is_ours(port) || !inside.is_open_with(&request) => {}
-        ("GET", "/view") => return stream(&mut socket, &inside, &request).await,
+        ("GET", "/view") => {
+            let result = stream(&mut socket, &inside, &request).await;
+            // An update may have waited for the member to close the page.
+            let _ = inside.events.send(Event::Changed);
+            return result;
+        }
         ("POST", _) => {
             let Some(event) = Inside::event(&mut request) else {
                 return http::send_json(&mut socket, "400 Bad Request", &json!({})).await;
