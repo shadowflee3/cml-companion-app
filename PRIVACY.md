@@ -16,7 +16,7 @@ The app has no ads, no analytics and no other server.
 | Paired and running with the passphrase entered, also while paused | A request for your settings, every 20 to 60 seconds, with this PC's token and the app version |
 | 20 seconds after start, then every 6 hours. Every 5 minutes after a failed check, or while an update waits until the app isn't connected to the game | A request for the newest app version, which says if you have Windows or Linux. This also happens before you pair, and with automatic updates off |
 | An update is installed | A request for the new app file |
-| You turned on the Edge screen, and its page opens or its address stopped working | A request for a new address for that page, with this PC's token |
+| You turned on the Edge screen, and its page is open | A request for your org's op, ships and people, every 5 to 15 seconds. For that the app first gets a key, with this PC's token. If you touch **I'm on it** for someone who needs help, or take that back, the site hears that too |
 
 Every request says which app version you have. Like any website, cml.tools also sees your IP address.
 
@@ -74,18 +74,22 @@ These are off until you turn them on.
 
 ## The Edge screen, only if you turn it on
 
-This is the page with buttons for your own ship, for a touch screen on this PC.
+This is a page with your ship, your readings and buttons, for a touch screen on this PC. It is off until you tick **Edge
+screen on this PC** in the tray menu and say yes. While it is off, nothing listens and nothing is prepared for it.
 
 - **The app shows it on this PC only**, at `127.0.0.1`. Other devices can't open it.
-- **The page comes from cml.tools and runs in a frame.** While it is open, the app gives it your ship's readings about
-  five times a second, straight on this PC. The page draws them and doesn't send them anywhere. As the page comes from
-  the site, you trust the site with that, as you do with everything else it shows you.
-- **Your place, contract and health are only given to the page if you share them** with cml.tools. Your aUEC balance and
-  CrimeStat are never given to it.
+- **The page is part of the app.** It doesn't come from cml.tools or from any other site, and the browser keeps it from
+  loading or sending anything elsewhere.
+- **It shows everything that the game tells the app**, also what you don't share: your health, where you are, your
+  contract, your aUEC balance and your CrimeStat. None of that is sent anywhere for it. What goes to cml.tools stays as
+  described above. If others can see your screen, for example on a stream, they can read it there.
 - It also works while sharing is paused, because nothing is uploaded for it.
-- **Your touches go to the game only.** cml.tools doesn't hear which buttons you press.
-- The page also shows what you may see on cml.tools: the op, ships and people. For that the site gives the page a key of
-  its own. That key can't do anything in the game. You can turn it off on **My profile**.
+- **Your touches go to the game only.** cml.tools doesn't hear which buttons you press. The one exception is **I'm on
+  it**, because its use is that the others see it.
+- **The org's op, ships and people** are what you may see on cml.tools. The app asks for them with a key of its own,
+  which can only look and answer a call for help. You can turn this off on **My profile**.
+- **Your choices on the page** stay in the browser that shows it: the buttons in **Quick**, the last tab and your last
+  ship. So do ship models that you load from RSI's Fan Kit.
 
 ## Never
 

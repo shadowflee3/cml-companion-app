@@ -1,5 +1,16 @@
 # Changes
 
+## 0.8.0 (not published yet)
+
+- The **Edge screen** is now a part of the app. Before, the app put a page of cml.tools in a frame. It works without the
+  site, and only the org's op, ships and people come from there.
+- It shows every reading of the game, five times a second, and has a view with all of them: your body, your place, your
+  contract, your ship's systems, your PC and the server. They stay on your PC. What the app sends to cml.tools is the
+  same as before.
+- **It is off after this update, also if you used it before**, because it shows more now. Tick **Edge screen on this
+  PC** in the tray menu to say yes. Your link stays the same.
+- While it is off, nothing listens and nothing is prepared for it.
+
 ## 0.7.0 (December 26, 2026)
 
 - New: the app runs on Linux, with the same choices as on Windows. It is one file for every distribution, installs with
@@ -10,9 +21,10 @@
 
 ## 0.6.0 (not published, part of 0.7.0)
 
-- New: **Edge screen on this PC** in the tray menu, off until you turn it on. It shows a page for a touch screen, such as
-  a Corsair Xeneon Edge, with live readings of your own ship and buttons for it. Each touch presses one action in the
-  game. It needs **Game Telemetry Actions** set to Yes in the game. See the README for how it works and what it can't do.
+- New: **Edge screen on this PC** in the tray menu, off until you turn it on. It shows a page for a touch screen, such
+  as a Corsair Xeneon Edge, with live readings of your own ship and buttons for it. Each touch presses one action in the
+  game. It needs **Game Telemetry Actions** set to Yes in the game. See the README for how it works and what it can't
+  do.
 - Until now the app never pressed anything in the game. That is still so while the Edge screen is off.
 - After a death, the status goes back to alive when you have a new body. Before, it could stay dead until you restarted
   the app, because the game doesn't always report a respawn.

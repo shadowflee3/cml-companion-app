@@ -25,11 +25,12 @@ SDK](https://github.com/cig-oss/starcitizen-sdk/blob/main/SECURITY.md).
   address that the app opens has a 256-bit key that works once, within two minutes. The page trades it for another key,
   which every request needs. Requests that come from another website are refused, and no other page may frame this one.
 - **The Edge screen**, off by default, is a small web server that only listens on `127.0.0.1`. Each request must be
-  addressed to `127.0.0.1` itself and carry the 256-bit key from your link, and a request that a browser marks as coming
-  from another page is refused. So a website that is open on your PC can neither read your ship nor press anything, also
-  not by pointing its own name at your PC. The page may only frame the site you are paired with, only takes messages
-  from that frame, and only passes a press on within a few seconds of a real touch, click or key. The app presses only
-  what is on its own list (`src/edge/actions.rs`), one action at a time.
+  addressed to `127.0.0.1` itself. A request for data also needs the 256-bit key from your link, and is refused when a
+  browser marks it as coming from another page. So a website that is open on your PC can neither read your ship nor
+  press anything, also not by pointing its own name at your PC. The page is part of the app, and its content security
+  policy lets it load and send nothing elsewhere. Text from the game and from the site is only ever put in as text. The
+  page passes a press on only within a few seconds of a real touch, click or key. The app presses only what is on its
+  own list (`src/edge/actions.rs`), one action at a time.
 
 ## Known limits
 
@@ -38,17 +39,18 @@ SDK](https://github.com/cig-oss/starcitizen-sdk/blob/main/SECURITY.md).
 - **Who holds the signing key controls updates.** With automatic updates on, you trust CML with what runs next. You can
   turn them off.
 - **cml.tools decides what to do with the data it gets.** This repository can't show you what the site does.
-- **The Edge screen shows a page from cml.tools.** Whoever controls that site could change what a button on it does, but
-  only to another action on the app's list, and only when you touch the page. Programs that run as you can read the key
-  of the link from `config.json`, and could press those buttons too. They could also press keys on your keyboard.
+- **Programs that run as you can use the Edge screen while it is on.** They can read the key of its link from
+  `config.json`, and with it your readings, and could press its buttons. They could also press keys on your keyboard.
+- **The Edge screen can be put in a frame**, because that is how iCUE shows it. Without the key in the link such a frame
+  is empty, and another website doesn't have that key.
 - **The app and the setup file have no Microsoft code-signing certificate.**
 - **The connection to the game isn't encrypted.** That is how the game offers it, and it stays inside your PC. A program
   on your PC that takes the game's port (2942) before the game does could get the telemetry passphrase.
 - **Windows looks for some system files next to a program first.** If you run the app from a folder where other
   downloads land, a harmful file there could be loaded with it. The setup file installs the app in a folder of its own.
 - **On Linux, programs that run as you can see the address of the page while the browser opens it.** They could open the
-  page before the browser does. You would notice, because your page then says that it is an old one. They could also ask an
-  unlocked keyring for the passphrase, as for any other password in it.
+  page before the browser does. You would notice, because your page then says that it is an old one. They could also ask
+  an unlocked keyring for the passphrase, as for any other password in it.
 - **Removing a PC here doesn't tell the site.** After **Unpair this PC**, also remove the PC on My profile.
 - **`cml-companion run --mock <handle>`** sends a made-up test flight to your own account, if this PC is paired and
   sharing is on. It is there for testing.

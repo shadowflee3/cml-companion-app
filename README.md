@@ -57,7 +57,8 @@ game's data field by field.
 | Health, oxygen and other body readings | Only if you also tick health |
 | Blueprint names from `Game.log` | Only if you turn on blueprint import |
 | Who killed whom, with the weapon, from `Game.log`. This includes other players' names | Only while sharing is on, and only if you also turn on the kill feed |
-| A request for the address of the Edge screen, with this PC's token | Only if you turn on the Edge screen: when its page opens, and when that address stops working |
+| A request for your org's op, ships and people, for the Edge screen | Only if you turn on the Edge screen: every 5 to 15 seconds while its page is open |
+| "I'm on it" for a member who needs help, or that you can't make it | Only when you touch that button on the Edge screen |
 | A check for a new app version | 20 seconds after the app starts, then every 6 hours. Every 5 minutes after a failed check, or while an update waits |
 
 Your aUEC balance and CrimeStat never leave your PC. Neither does the game's telemetry passphrase.
@@ -93,13 +94,15 @@ doesn't work for you.
 - **The game's log isn't found?** Choose the folder yourself: `cml-companion blueprints --folder <your LIVE folder>`.
 - `cml-companion help` lists what it can do without a desktop.
 
-## The Edge screen: buttons for your own ship
+## The Edge screen: your ship on a second screen
 
-Version 0.7.0 and newer can show a page on a small touch screen next to your monitor, such as a Corsair Xeneon Edge. It
-shows your org's op, live readings of your own ship, and buttons for that ship: landing gear, lights, doors, power,
-quantum jump and so on.
+The app can show a page on a small touch screen next to your monitor, such as a Corsair Xeneon Edge. It shows everything
+that the game tells the app, five times a second: your ship with its shields and systems, the numbers of your flight,
+your body, your contract, and whether lag comes from your PC or from the server. It has buttons for your ship: landing
+gear, lights, doors, power, quantum jump and so on. And it shows your org's op and who needs help.
 
-1. Right-click the tray icon and tick **Edge screen on this PC**. The app copies a link.
+1. Right-click the tray icon and tick **Edge screen on this PC**. The app says what the page shows and asks if you want
+   it. After your yes it copies a link.
 2. In iCUE, add a widget that shows a web page to your screen, and paste the link. A browser on the same PC works too.
    There is no iCUE for Linux, so use a browser window on the touch screen there.
 3. For the buttons, set **Game Telemetry Actions** to **Yes** in Star Citizen, on the page with the other telemetry
@@ -107,8 +110,14 @@ quantum jump and so on.
 
 What to know about it:
 
-- **It only works on this PC.** The app serves the page on `127.0.0.1`, which other devices can't reach. The link has a
-  key in it, so another website that is open on your PC can't use it either.
+- **It is off until you tick it.** Until then nothing listens and no reading is prepared for the page. If you used the
+  smaller Edge screen of version 0.7.0, tick it again after the update. The link stays the same.
+- **The page is part of the app and stays on this PC.** The app serves it on `127.0.0.1`, which other devices can't
+  reach. The link has a key in it, so another website that is open on your PC can't use it either.
+- **It shows things that you may not share**, such as your health, your place and your money. None of that is sent
+  anywhere for it. The browser enforces that too: the page can't load from, or send to, anything but this app.
+- **It works without cml.tools.** Only the org's op, ships and people need the site. The app asks for those and passes
+  the answer on.
 - **One touch is one action.** Nothing is pressed by itself, on a timer, or because of what happens in the game. CIG's
   terms ask for that too.
 - **Nobody else can fly your ship.** Presses go from the page to this app to your game. They never go through cml.tools.
@@ -116,10 +125,11 @@ What to know about it:
   the list of what may be pressed.
 - **Power can be switched on and off, not moved.** The game has no action yet that moves power between weapons, engines
   and shields.
-- **The page itself comes from cml.tools**, inside a frame. The app gives it your ship's readings for as long as it is
-  open, also while sharing is paused. The page shows them and doesn't send them on. [PRIVACY.md](PRIVACY.md) says more.
+- **The see-through ship is a drawing of our own**, made from facts: its size, engines, guns and parts. It isn't the
+  ship's real shape. If you have RSI's official [Fan Kit](https://robertsspaceindustries.com/en/fankit), you can load
+  the ship models from it. They stay in your browser.
 
-Untick **Edge screen on this PC** to close it. The page then stops at once.
+Untick **Edge screen on this PC** to close it. Every open page then stops at once.
 
 ## How to stop it
 
@@ -243,7 +253,8 @@ Start with these:
 | `src/edge/mod.rs` | The Edge screen. `Stage::press` is the only function that presses something in the game |
 | `src/edge/actions.rs` | What may be pressed |
 | `src/edge/http.rs` | The small web server for that page, and who may use it |
-| `src/edge/page.js` | Runs in the page. Passes readings to it, and touches back |
+| `src/edge/org.rs` | Asks cml.tools for the op, ships and people that the page shows |
+| `src/edge/page/` | The page. `link.js` gets the readings and sends the touches; `readings.js` lists every reading |
 | `src/desktop/` | What the tray menu offers and does, for both systems |
 | `src/tray/` | Windows: the tray icon and the two windows |
 | `src/linux/` | Linux: the tray icon, the page in the browser, installing and starting at sign-in |
@@ -259,10 +270,10 @@ cargo run -- mock-payloads
 That prints the telemetry of a scripted test flight, with location and health on. It doesn't show the kill feed or the
 blueprint import: for those, see `event` in `src/kills.rs` and `add_blueprints` in `src/site.rs`.
 
-`scripts/check.sh` runs the formatting check, the lints, the tests, a check of the licence list and a test of the script
-that checks a release. GitHub does the same after every change. It also sets the finished apps up on Windows and Linux
-and uses them against a stand-in for cml.tools (`scripts/test-on-windows.ps1`, `scripts/test-on-linux.py`), and measures
-what the app costs on Windows (`scripts/measure-on-windows.ps1`).
+`scripts/check.sh` runs the formatting check, the lints, the tests of the app and of its page, a check of the licence
+list and a test of the script that checks a release. GitHub does the same after every change. It also sets the finished
+apps up on Windows and Linux and uses them against a stand-in for cml.tools (`scripts/test-on-windows.ps1`,
+`scripts/test-on-linux.py`), and measures what the app costs on Windows (`scripts/measure-on-windows.ps1`).
 
 The tests use a stand-in for the game too. Star Citizen itself can't run there, so how the app works with the real game
 is only tested by hand.

@@ -73,6 +73,7 @@ class Site(BaseHTTPRequestHandler):
             "/api/companion/config":
                 {"uploads_enabled": True, "sharing": True, "share_mode": "always", "upload_interval_s": 5},
             "/api/companion/side": {"ok": True, "key": "cmls_test"},
+            "/api/side": {"ok": True, "people": 3},
             "/api/companion/ingest": {"stored": 1, "snapshot": True},
             # An update whose signature is not CML's.
             "/api/companion/latest": {
@@ -344,13 +345,23 @@ old, window = window, Window(before + 1)
 check(old.ask("/view")[0] == 401, "the window before it doesn't work any more")
 
 print("\nEdge screen")
+
+
+def listens():
+    """The addresses on which something waits for the Edge screen's page."""
+    lines = [line.split() for line in Path("/proc/net/tcp").read_text().splitlines()[1:]]
+    return [line[1] for line in lines if line[3] == "0A" and line[1].endswith(f":{29470:04X}")]
+
+
+check(not listens(), "nothing listens for it before it is turned on")
 tray.choose("Edge screen on this PC")
 window = Window(before + 2)
 question = wait_for(lambda: window.panel("question"), "it asks first")
-check("Edge screen" in question["text"] and not config()["edge_screen"], "it is off until then")
+check("Edge screen" in question["text"] and "your health" in question["text"], "it says what the page shows")
+check(not config()["edge_page"] and not listens(), "it is off until then")
 window.do("/yes")
 link = wait_for(lambda: (window.panel("edge") or {}).get("link"), "it shows the link")
-check(config()["edge_screen"], "it is remembered")
+check(config()["edge_page"], "it is remembered")
 edge, key = link.split("#")
 check(edge == "http://127.0.0.1:29470/" and len(key) == 64, "the link has a long key")
 wait_for(lambda: subprocess.run(["curl", "-sf", edge], capture_output=True).returncode == 0, "the page opens")
@@ -365,15 +376,14 @@ def edge_answer(path, body=None, headers=None):
 
 
 press = b'{"action":"v_lights"}'
-check(edge_answer("site", None, {"x-cml-key": key})["url"] == f"{SITE}/side?app=29470#cmls_test", "it shows the site")
+check(edge_answer("org", None, {"x-cml-key": key}) == {"ok": True, "people": 3}, "it shows what the site says")
+check(asked("/api/side")[-1]["auth"] == "Side cmls_test", "with a key that can only look")
 check(edge_answer("press", press) == 401, "nothing can be pressed without the key")
 check(edge_answer("press", press, {"x-cml-key": key})["status"] == "not_connected", "without a game nothing is pressed")
-listening = [line.split()[1] for line in Path("/proc/net/tcp").read_text().splitlines()[1:] if line.split()[3] == "0A"]
-check([address for address in listening if address.endswith(f":{29470:04X}")] == [f"0100007F:{29470:04X}"],
-      "only this PC can reach it")
+check(listens() == [f"0100007F:{29470:04X}"], "only this PC can reach it")
 tray.choose("Edge screen on this PC")
-wait_for(lambda: not config()["edge_screen"], "it can be turned off")
-wait_for(lambda: subprocess.run(["curl", "-sf", edge], capture_output=True).returncode != 0, "the page is gone")
+wait_for(lambda: not config()["edge_page"], "it can be turned off")
+wait_for(lambda: not listens(), "the page is gone")
 
 print("\nA fake update")
 wait_for(lambda: asked("/api/companion/download"), "the app downloads it", 40)
@@ -386,10 +396,14 @@ print("\nRestart")
 check(command("quit")[0] == 0, "quit says that it worked")
 wait_for(lambda: desktop.bus.get_name_owner(WATCHER) and not (runtime / "cml-companion.sock").exists(), "it is gone")
 before = len(pages())
+settings.write_text(json.dumps(config() | {"edge_screen": True}))  # as version 0.7.0 leaves it
 app = start("tray", "--background")
 tray = Tray()
 wait_for(lambda: "Waiting for game" in tray.lines(), "it uses the saved passphrase")
 check("Sharing paused on this PC" in tray.lines(), "it is still paused")
+wait_for(lambda: desktop.told("off until you say yes"), "after an update it says that the Edge screen is off")
+check(not listens() and not tray.is_on("Edge screen on this PC"), "and it is")
+check("edge_screen" not in config() and config()["edge_key"] == key, "it says so once, and the link stays the same")
 check(len(pages()) == before, "at sign-in no window opens")
 check("running already" in command("run", "--mock", "Tester")[1] or "paused" in command("run")[1],
       "the run command respects the pause")

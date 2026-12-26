@@ -13,6 +13,7 @@ const INGEST: &str = "/api/companion/ingest";
 pub struct Request {
     pub path: String,
     /// The `authorization` header, in lower case.
+    #[cfg_attr(not(feature = "mock"), expect(dead_code))]
     pub authorization: String,
     pub body: Value,
 }

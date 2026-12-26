@@ -27,7 +27,7 @@ macro_rules! files {
             }
         }
 
-        #[cfg(test)]
+        #[cfg(all(test, feature = "mock"))]
         pub const PATHS: &[&str] = &[$($path),*];
     };
 }

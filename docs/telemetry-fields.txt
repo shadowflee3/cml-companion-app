@@ -5,6 +5,7 @@
 #   never     never sent as part of the frame
 # A field is only sent when the game gives it a value. The game only fills in game.debug if you turn on "Game Telemetry
 # Debug Info" in its options. "events" (you sat down, went down and so on) go to the site in a form of their own.
+# The Edge screen on your own PC, if you turn it on, shows all of these except force_feedback. It sends none of them.
 # The test `the_field_list_is_complete` in src/privacy.rs fails when this list and the code differ.
 sharing   header.sequence
 sharing   header.game_time_unix_ms

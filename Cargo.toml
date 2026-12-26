@@ -1,6 +1,6 @@
 [package]
 name = "cml-companion"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 description = "CML Companion: reads Star Citizen's official game telemetry on your PC and, with your opt-in, sends it to CML.tools. For Windows and Linux."
 license = "MIT"

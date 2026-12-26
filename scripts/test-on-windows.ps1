@@ -48,6 +48,7 @@ function Start-StandIn {
                 @{ uploads_enabled = $true; sharing = $true; share_mode = 'always'; upload_interval_s = 5 }
             }
             '/api/companion/side' { @{ ok = $true; key = 'cmls_test' } }
+            '/api/side' { @{ ok = $true; people = 3 } }
             '/api/companion/ingest' { @{ stored = 1; snapshot = $true } }
             # An update whose signature is not CML's.
             '/api/companion/latest' {
@@ -247,32 +248,35 @@ try {
     [void] (Wait-For { @(Get-AppProcess).Count -eq 1 } 'a second start leaves one copy running' 5)
 
     Write-Host "`nEdge screen"
+    $listens = { Get-NetTCPConnection -LocalPort 29470 -State Listen -ErrorAction SilentlyContinue }
+    Assert (-not (& $listens)) 'nothing listens for it before it is turned on'
     [void] (Use-Menu 'Edge screen on this PC')
     $question = Wait-For {
         $w = [Native.Win]::FindWindowW('#32770', 'CML Companion')
         if ($w -ne [IntPtr]::Zero) { $w }
     } 'it asks first'
     Save-Screenshot 'edge-screen'
-    Assert (-not (Get-Config).edge_screen) 'it is off until then'
+    Assert (-not (Get-Config).edge_page -and -not (& $listens)) 'it is off until then'
     # WM_COMMAND with Yes
     [void] [Native.Win]::PostMessageW($question, 0x0111, [IntPtr] 6, [IntPtr]::Zero)
-    [void] (Wait-For { (Get-Config).edge_screen } 'it is remembered')
+    [void] (Wait-For { (Get-Config).edge_page } 'it is remembered')
     $link = Wait-For { $text = Get-Clipboard -Raw; if ($text -like 'http://127.0.0.1:*') { $text } } 'the link is copied'
     Assert ($link -match '^http://127\.0\.0\.1:29470/#[0-9a-f]{64}$') 'the link has a long key'
     $edge, $key = $link -split '#'
     $page = Wait-For { Invoke-WebRequest $edge -ErrorAction SilentlyContinue } 'the page opens'
-    Assert ($page.Content -match 'edge.js') 'it is the page of the app'
-    $answer = Invoke-RestMethod "${edge}site" -Headers @{ 'x-cml-key' = $key }
-    Assert ($answer.url -eq "$Site/side?app=29470#cmls_test") 'it shows the side screen of the site'
+    Assert ($page.Content -match 'app.js') 'it is the page of the app'
+    $answer = Invoke-RestMethod "${edge}org" -Headers @{ 'x-cml-key' = $key }
+    Assert ($answer.people -eq 3) 'it shows what the site says'
+    $asked = @(Get-Requests | Where-Object path -eq '/api/side')[-1]
+    Assert ($asked.auth -eq 'Side cmls_test') 'with a key that can only look'
     $answer = Invoke-WebRequest "${edge}press" -Method Post -Body '{"action":"v_lights"}' -SkipHttpErrorCheck
     Assert ($answer.StatusCode -eq 401) 'nothing can be pressed without the key'
     $answer = Invoke-RestMethod "${edge}press" -Method Post -Body '{"action":"v_lights"}' -Headers @{ 'x-cml-key' = $key }
     Assert ($answer.status -eq 'not_connected') 'without a game nothing is pressed'
-    $open = @(Get-NetTCPConnection -LocalPort 29470 -State Listen).LocalAddress
-    Assert (($open -join ' ') -eq '127.0.0.1') 'only this PC can reach it'
+    Assert ((@(& $listens).LocalAddress -join ' ') -eq '127.0.0.1') 'only this PC can reach it'
     [void] (Use-Menu 'Edge screen on this PC')
-    [void] (Wait-For { -not (Get-Config).edge_screen } 'it can be turned off')
-    [void] (Wait-For { -not (Get-NetTCPConnection -LocalPort 29470 -State Listen -ErrorAction SilentlyContinue) } 'the page is gone')
+    [void] (Wait-For { -not (Get-Config).edge_page } 'it can be turned off')
+    [void] (Wait-For { -not (& $listens) } 'the page is gone')
 
     Write-Host "`nA fake update"
     [void] (Wait-For { Get-Requests | Where-Object path -eq '/api/companion/download' } 'the app downloads it' 40)
@@ -285,10 +289,15 @@ try {
     $result = Invoke-App 'quit'
     Assert ($result.Code -eq 0) 'quit says that it worked'
     [void] (Wait-For { -not (Get-AppProcess) } 'the running copy is gone' 5)
+    # As version 0.7.0 leaves it.
+    Get-Config | Add-Member edge_screen $true -PassThru | ConvertTo-Json | Set-Content $ConfigFile
     Start-Process $App
     $lines = Wait-For { if (Find-Window 'CMLCompanionTrayWindow') { Use-Menu '' } } 'the app starts again'
     Assert ($lines -contains 'Waiting for game') 'it uses the saved passphrase'
     Assert ($lines -contains 'Sharing paused on this PC') 'it is still paused'
+    [void] (Wait-For { -not (Get-Config).PSObject.Properties['edge_screen'] } 'the Edge screen of 0.7.0 is forgotten')
+    Assert (-not (Get-Config).edge_page -and -not (& $listens)) 'so it is off after an update'
+    Assert ((Get-Config).edge_key -eq $key) 'and its link stays the same'
     [void] (Invoke-App 'quit')
 
     $result = Invoke-App 'run', '--mock', 'Tester'

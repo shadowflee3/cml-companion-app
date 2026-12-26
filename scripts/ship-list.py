@@ -37,7 +37,7 @@ SIDES = {
     "back": "rear", "aft": "rear", "tail": "rear", "mid": "mid", "middle": "mid", "center": "mid", "centre": "mid",
     "spinal": "mid top", "wing": "wing", "wingtip": "wing tip", "tip": "tip", "outer": "tip", "pylon": "wing",
 }  # fmt: skip
-# The wiki's types of parts, and the kind that build.js draws.
+# The wiki's types of parts, and the kind that schematic.js draws.
 KINDS = {
     "PowerPlant": "plant", "Cooler": "cooler", "Shield": "shield", "QuantumDrive": "drive", "Radar": "radar",
     "LifeSupportGenerator": "life", "GravityGenerator": "gravity", "FuelTank": "tank", "ExternalFuelTank": "pod",
