@@ -1,7 +1,11 @@
 # Changes
 
-## 0.5.3 (not released yet)
+## 0.6.0 (not released yet)
 
+- New: **Edge screen on this PC** in the tray menu, off until you turn it on. It shows a page for a touch screen, such as
+  a Corsair Xeneon Edge, with live readings of your own ship and buttons for it. Each touch presses one action in the
+  game. It needs **Game Telemetry Actions** set to Yes in the game. See the README for how it works and what it can't do.
+- Until now the app never pressed anything in the game. That is still so while the Edge screen is off.
 - After a death, the status goes back to alive when you have a new body. Before, it could stay dead until you restarted
   the app, because the game doesn't always report a respawn.
 

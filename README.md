@@ -32,8 +32,9 @@ The app then sits in the tray, next to the clock. Right-click its icon for every
 - **Your PC's name**, so you can tell your PCs apart on your profile.
 - **Its own settings**, in `%APPDATA%\CML Companion`.
 
-It doesn't read the game's memory, control the game, or ask for your RSI password. (When it connects, CIG's SDK also
-asks the game which actions an app may trigger. This app never triggers one.)
+It doesn't read the game's memory or ask for your RSI password. It never does anything in the game by itself. The only
+way it can press something is a button that you touch on the Edge screen, described below. That is off until you turn it
+on.
 
 ## What it sends, and when
 
@@ -50,6 +51,7 @@ game's data field by field.
 | Health, oxygen and other body readings | Only if you also tick health |
 | Blueprint names from `Game.log` | Only if you turn on blueprint import |
 | Who killed whom, with the weapon, from `Game.log`. This includes other players' names | Only while sharing is on, and only if you also turn on the kill feed |
+| A request for the address of the Edge screen, with this PC's token | Only if you turn on the Edge screen: when its page opens, and when that address stops working |
 | A check for a new app version | 20 seconds after the app starts, then every 6 hours. Every 5 minutes after a failed check, or while an update waits |
 
 Your aUEC balance and CrimeStat never leave your PC. Neither does the game's telemetry passphrase.
@@ -60,6 +62,31 @@ Sharing can be "only during ops" or "whenever I play". You choose on cml.tools.
 telemetry on the player's own PC unless CIG's documentation allows a transfer, and not to pool it across players. An org
 board like this one does pool it. CIG could object to that. The pairing page on cml.tools tells you about this risk
 before you tick the box.
+
+## The Edge screen: buttons for your own ship
+
+Version 0.6.0 and newer can show a page on a small touch screen next to your monitor, such as a Corsair Xeneon Edge. It
+shows your org's op, live readings of your own ship, and buttons for that ship: landing gear, lights, doors, power,
+quantum jump and so on.
+
+1. Right-click the tray icon and tick **Edge screen on this PC**. The app copies a link.
+2. In iCUE, add a widget that shows a web page to your screen, and paste the link. A browser on the same PC works too.
+3. For the buttons, set **Game Telemetry Actions** to **Yes** in Star Citizen, on the page with the other telemetry
+   options. It is off by default.
+
+What to know about it:
+
+- **It only works on this PC.** The app serves the page on `127.0.0.1`, which other devices can't reach. The link has a
+  key in it, so another website that is open on your PC can't use it either.
+- **One touch is one action.** Nothing is pressed by itself, on a timer, or because of what happens in the game. CIG's
+  terms ask for that too.
+- **Nobody else can fly your ship.** Presses go from the page to this app to your game. They never go through cml.tools.
+- **Some actions are left out on purpose:** self destruct, eject, emergency exit and jettison. `src/edge/actions.rs` has
+  the list of what may be pressed.
+- **The page itself comes from cml.tools**, inside a frame. The app gives it your ship's readings for as long as it is
+  open, also while sharing is paused. The page shows them and doesn't send them on. [PRIVACY.md](PRIVACY.md) says more.
+
+Untick **Edge screen on this PC** to close it. The page then stops at once.
 
 ## How to stop it
 
@@ -167,6 +194,10 @@ Start with these:
 | `src/address.rs` | Which addresses the app may talk to |
 | `src/secret.rs`, `src/config.rs` | What is saved on your PC |
 | `src/priority.rs` | Lets the game and other programs go first |
+| `src/edge/mod.rs` | The Edge screen. `Stage::press` is the only function that presses something in the game |
+| `src/edge/actions.rs` | What may be pressed |
+| `src/edge/http.rs` | The small web server for that page, and who may use it |
+| `src/edge/page.js` | Runs in the page. Passes readings to it, and touches back |
 | `src/tray/` | The tray icon, its menu and the two windows |
 
 To see what the app would send, without the game and without sending it:

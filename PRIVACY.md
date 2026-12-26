@@ -16,6 +16,7 @@ The app has no ads, no analytics and no other server.
 | Paired and running with the passphrase entered, also while paused | A request for your settings, every 20 to 60 seconds, with this PC's token and the app version |
 | 20 seconds after start, then every 6 hours. Every 5 minutes after a failed check, or while an update waits until the app isn't connected to the game | A request for the newest app version. This also happens before you pair, and with automatic updates off |
 | An update is installed | A request for the new app file |
+| You turned on the Edge screen, and its page opens or its address stopped working | A request for a new address for that page, with this PC's token |
 
 Every request says which app version you have. Like any website, cml.tools also sees your IP address.
 
@@ -71,6 +72,21 @@ These are off until you turn them on.
 - **Kill feed:** for deaths your game saw while the app was sharing: the time, who died, who killed them, the weapon and
   the damage type. The place only goes with location on. **This includes the names of other players.**
 
+## The Edge screen, only if you turn it on
+
+This is the page with buttons for your own ship, for a touch screen on this PC.
+
+- **The app shows it on this PC only**, at `127.0.0.1`. Other devices can't open it.
+- **The page comes from cml.tools and runs in a frame.** While it is open, the app gives it your ship's readings about
+  five times a second, straight on this PC. The page draws them and doesn't send them anywhere. As the page comes from
+  the site, you trust the site with that, as you do with everything else it shows you.
+- **Your place, contract and health are only given to the page if you share them** with cml.tools. Your aUEC balance and
+  CrimeStat are never given to it.
+- It also works while sharing is paused, because nothing is uploaded for it.
+- **Your touches go to the game only.** cml.tools doesn't hear which buttons you press.
+- The page also shows what you may see on cml.tools: the op, ships and people. For that the site gives the page a key of
+  its own. That key can't do anything in the game. You can turn it off on **My profile**.
+
 ## Never
 
 - Your aUEC balance and CrimeStat. The game includes them in its data; `src/privacy.rs` removes them.
@@ -84,7 +100,7 @@ In `%APPDATA%\CML Companion`:
 
 | File | What is in it |
 |---|---|
-| `config.json` | Site address, this PC's token, your handle, the game folder and your choices. The token isn't encrypted. It can read your sharing settings and send data as you, but it can't sign in to your account |
+| `config.json` | Site address, this PC's token, your handle, the game folder, your choices, and the key in the link of the Edge screen, which is only of use on this PC. The token isn't encrypted. It can read your sharing settings, send data as you, and open your side screen on cml.tools, but it can't sign in to your account |
 | `config.lock`, `config.new` | An empty file, and a copy of `config.json` that is only there while it is being saved |
 | `passphrase.bin` | The game's telemetry passphrase, encrypted by Windows for your account |
 | `kill-lines-unread.txt` | Up to 50 death lines the app couldn't read. Never sent |
@@ -92,8 +108,8 @@ In `%APPDATA%\CML Companion`:
 **Start with Windows** adds one entry to your account's `Run` list in the registry. It is ticked at the end of the
 setup, so untick it there or in the tray menu if you don't want it.
 
-**Unpair this PC** deletes the token, your handle, the passphrase and the unread death lines. The site isn't told. To
-make the token useless there as well, remove this PC on **My profile**.
+**Unpair this PC** deletes the token, your handle, the passphrase, the key of the Edge screen and the unread
+death lines. The site isn't told. To make the token useless there as well, remove this PC on **My profile**.
 
 ## On cml.tools
 

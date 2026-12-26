@@ -18,6 +18,12 @@ SDK](https://github.com/cig-oss/starcitizen-sdk/blob/main/SECURITY.md).
 - An update must be newer, match the listed size and SHA-256, and carry an Ed25519 signature over the version and the
   SHA-256. The public key is in `src/update.rs`.
 - It runs without admin rights.
+- **The Edge screen**, off by default, is a small web server that only listens on `127.0.0.1`. Each request must be
+  addressed to `127.0.0.1` itself and carry the 256-bit key from your link, and a request that a browser marks as coming
+  from another page is refused. So a website that is open on your PC can neither read your ship nor press anything, also
+  not by pointing its own name at your PC. The page may only frame the site you are paired with, only takes messages
+  from that frame, and only passes a press on within a few seconds of a real touch, click or key. The app presses only
+  what is on its own list (`src/edge/actions.rs`), one action at a time.
 
 ## Known limits
 
@@ -26,6 +32,9 @@ SDK](https://github.com/cig-oss/starcitizen-sdk/blob/main/SECURITY.md).
 - **Who holds the signing key controls updates.** With automatic updates on, you trust CML with what runs next. You can
   turn them off.
 - **cml.tools decides what to do with the data it gets.** This repository can't show you what the site does.
+- **The Edge screen shows a page from cml.tools.** Whoever controls that site could change what a button on it does, but
+  only to another action on the app's list, and only when you touch the page. Programs that run as you can read the key
+  of the link from `config.json`, and could press those buttons too. They could also press keys on your keyboard.
 - **The app and the setup file have no Microsoft code-signing certificate.**
 - **The connection to the game isn't encrypted.** That is how the game offers it, and it stays inside your PC. A program
   on your PC that takes the game's port (2942) before the game does could get the telemetry passphrase.

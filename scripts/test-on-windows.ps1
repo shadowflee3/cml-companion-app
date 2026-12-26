@@ -1,4 +1,5 @@
-# Tries the finished app on a real Windows: setup, tray icon, both windows, the menu, a session, a bad update, removal.
+# Tries the finished app on a real Windows: setup, tray icon, both windows, the menu, the Edge screen, a session, a bad
+# update, removal.
 # GitHub runs it after each build. It installs and removes the app for the current user, so don't run it on a PC where
 # you use the app.
 #
@@ -46,6 +47,7 @@ function Start-StandIn {
             '/api/companion/config' {
                 @{ uploads_enabled = $true; sharing = $true; share_mode = 'always'; upload_interval_s = 5 }
             }
+            '/api/companion/side' { @{ ok = $true; key = 'cmls_test' } }
             '/api/companion/ingest' { @{ stored = 1; snapshot = $true } }
             # An update whose signature is not CML's.
             '/api/companion/latest' {
@@ -244,6 +246,34 @@ try {
     Start-Process $App -Wait
     [void] (Wait-For { @(Get-AppProcess).Count -eq 1 } 'a second start leaves one copy running' 5)
 
+    Write-Host "`nEdge screen"
+    [void] (Use-Menu 'Edge screen on this PC')
+    $question = Wait-For {
+        $w = [Native.Win]::FindWindowW('#32770', 'CML Companion')
+        if ($w -ne [IntPtr]::Zero) { $w }
+    } 'it asks first'
+    Save-Screenshot 'edge-screen'
+    Assert (-not (Get-Config).edge_screen) 'it is off until then'
+    # WM_COMMAND with Yes
+    [void] [Native.Win]::PostMessageW($question, 0x0111, [IntPtr] 6, [IntPtr]::Zero)
+    [void] (Wait-For { (Get-Config).edge_screen } 'it is remembered')
+    $link = Wait-For { $text = Get-Clipboard -Raw; if ($text -like 'http://127.0.0.1:*') { $text } } 'the link is copied'
+    Assert ($link -match '^http://127\.0\.0\.1:29470/#[0-9a-f]{64}$') 'the link has a long key'
+    $edge, $key = $link -split '#'
+    $page = Wait-For { Invoke-WebRequest $edge -ErrorAction SilentlyContinue } 'the page opens'
+    Assert ($page.Content -match 'edge.js') 'it is the page of the app'
+    $answer = Invoke-RestMethod "${edge}site" -Headers @{ 'x-cml-key' = $key }
+    Assert ($answer.url -eq "$Site/side?app=29470#cmls_test") 'it shows the side screen of the site'
+    $answer = Invoke-WebRequest "${edge}press" -Method Post -Body '{"action":"v_lights"}' -SkipHttpErrorCheck
+    Assert ($answer.StatusCode -eq 401) 'nothing can be pressed without the key'
+    $answer = Invoke-RestMethod "${edge}press" -Method Post -Body '{"action":"v_lights"}' -Headers @{ 'x-cml-key' = $key }
+    Assert ($answer.status -eq 'not_connected') 'without a game nothing is pressed'
+    $open = @(Get-NetTCPConnection -LocalPort 29470 -State Listen).LocalAddress
+    Assert (($open -join ' ') -eq '127.0.0.1') 'only this PC can reach it'
+    [void] (Use-Menu 'Edge screen on this PC')
+    [void] (Wait-For { -not (Get-Config).edge_screen } 'it can be turned off')
+    [void] (Wait-For { -not (Get-NetTCPConnection -LocalPort 29470 -State Listen -ErrorAction SilentlyContinue) } 'the page is gone')
+
     Write-Host "`nA fake update"
     [void] (Wait-For { Get-Requests | Where-Object path -eq '/api/companion/download' } 'the app downloads it' 40)
     Start-Sleep -Seconds 2
@@ -286,7 +316,7 @@ try {
     [void] (Wait-For { Find-Window 'CMLCompanionTrayWindow' } 'the app runs')
     $result = Invoke-App 'unpair'
     [void] (Wait-For { -not (Get-AppProcess) } 'unpair closes the running copy, which has the token in memory' 5)
-    Assert ($result.Code -eq 0 -and -not (Get-Config).token -and -not (Test-Path $secret)) 'unpair deletes the secrets'
+    Assert ($result.Code -eq 0 -and -not (Get-Config).token -and -not (Get-Config).edge_key -and -not (Test-Path $secret)) 'unpair deletes the secrets'
     # The uninstaller copies itself and returns at once, unless it is told where it is.
     Start-Process (Join-Path $InstallFolder 'Uninstall.exe') "/S _?=$InstallFolder" -Wait
     Assert (-not (Test-Path $App) -and -not (Test-Path $UninstallKey)) 'the app is removed'
