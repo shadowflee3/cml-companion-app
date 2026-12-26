@@ -83,6 +83,8 @@ What to know about it:
 - **Nobody else can fly your ship.** Presses go from the page to this app to your game. They never go through cml.tools.
 - **Some actions are left out on purpose:** self destruct, eject, emergency exit and jettison. `src/edge/actions.rs` has
   the list of what may be pressed.
+- **Power can be switched on and off, not moved.** The game has no action yet that moves power between weapons, engines
+  and shields.
 - **The page itself comes from cml.tools**, inside a frame. The app gives it your ship's readings for as long as it is
   open, also while sharing is paused. The page shows them and doesn't send them on. [PRIVACY.md](PRIVACY.md) says more.
 

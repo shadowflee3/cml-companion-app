@@ -1,6 +1,6 @@
 # Changes
 
-## 0.6.0 (not released yet)
+## 0.6.0 (December 26, 2026)
 
 - New: **Edge screen on this PC** in the tray menu, off until you turn it on. It shows a page for a touch screen, such as
   a Corsair Xeneon Edge, with live readings of your own ship and buttons for it. Each touch presses one action in the

@@ -1,0 +1,2 @@
+3f8cd386b0ed7f11b68ad3d4108fad4cdf90acfa5ff88dc506d0b1c5b43a9463  CML-Companion-Setup-0.6.0.exe
+2a288b25d935d3483700662d2d9242d0cb3e7840dee2be2291234ceb85c35f18  cml-companion.exe
