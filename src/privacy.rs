@@ -3,6 +3,8 @@
 //! The app sends the whole frame, so that CML.tools can use a field without members needing a new app. The JSON is made
 //! from CIG's own schema (telemetry.desc, which build.rs makes from the pinned SDK). Fields that aren't in that schema
 //! are not sent. `docs/telemetry-fields.txt` lists every field and when it is sent; a test keeps it true.
+//!
+//! The Edge screen on this PC gets the frame from here too, whole, because that one never leaves the PC.
 
 use std::sync::OnceLock;
 
@@ -33,6 +35,9 @@ const LOCATION: &[&str] = &[
     "game.debug.shard_name",
 ];
 
+/// Not for the Edge screen: how a joystick shakes says nothing, and the events go to the page by themselves.
+const NOT_ON_SCREEN: &[&str] = &["force_feedback", "events"];
+
 /// Largest frame that is sent, in bytes of JSON. A bigger one is left out; the site keeps the last one it got.
 const MAX_BYTES: usize = 48 * 1024;
 
@@ -47,16 +52,30 @@ fn schema() -> MessageDescriptor {
     SCHEMA.get_or_init(load).clone()
 }
 
-/// The frame with CIG's field names. Fields with an empty value are left out.
+/// The frame for CML.tools, without what the member keeps on their PC.
 pub fn frame_json(frame: &TelemetryStreamResponse, privacy: Privacy) -> Option<Value> {
+    let mut json = as_json(frame)?;
+    remove_private(&mut json, privacy);
+    (json.to_string().len() <= MAX_BYTES).then_some(json)
+}
+
+/// The frame for the page on this PC (edge/mod.rs), with everything that can be shown. Never send this anywhere.
+pub fn whole_frame(frame: &TelemetryStreamResponse) -> Option<Value> {
+    let mut json = as_json(frame)?;
+    for path in NOT_ON_SCREEN {
+        remove(&mut json, path);
+    }
+    Some(json)
+}
+
+/// CIG's field names, and their values. Fields with an empty value are left out.
+fn as_json(frame: &TelemetryStreamResponse) -> Option<Value> {
     let message = DynamicMessage::decode(schema(), frame.encode_to_vec().as_slice()).ok()?;
     let options =
         SerializeOptions::new().use_proto_field_name(true).skip_default_fields(true).stringify_64_bit_integers(false);
     let mut text = Vec::new();
     message.serialize_with_options(&mut serde_json::Serializer::new(&mut text), &options).ok()?;
-    let mut json: Value = serde_json::from_slice(&text).ok()?;
-    remove_private(&mut json, privacy);
-    (json.to_string().len() <= MAX_BYTES).then_some(json)
+    serde_json::from_slice(&text).ok()
 }
 
 fn remove_private(frame: &mut Value, allowed: Privacy) {
@@ -115,7 +134,7 @@ mod tests {
     #[test]
     fn every_rule_names_a_real_field() {
         let paths = all_paths();
-        for rule in [NEVER, VITALS, LOCATION].concat() {
+        for rule in [NEVER, VITALS, LOCATION, NOT_ON_SCREEN].concat() {
             assert!(
                 paths.iter().any(|p| p == rule || p.starts_with(&format!("{rule}."))),
                 "{rule} isn't in the schema"

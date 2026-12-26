@@ -1,0 +1,259 @@
+// The tests of the Edge screen's page (src/edge/page), for the parts that need no browser.
+//
+//   node --test scripts/page-tests.mjs
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { crc32, deflateRawSync } from 'node:zlib';
+
+const file = (path) => readFileSync(new URL(`../${path}`, import.meta.url));
+const page = (name) => import(new URL(`../src/edge/page/${name}`, import.meta.url));
+
+// What the page finds in a browser, as far as these parts look at it.
+globalThis.location ??= { hash: '#key' };
+const { hitBetween, hitText, alongScale, landingOf, lagOf, touchdown, watch, NOTHING } = await page('flight.js');
+const { CONTROLS, GROUPS, groupsFor, isOffered, quickFor } = await page('controls.js');
+const { misfit, readModel, readZip, turn, upright } = await page('model.js');
+const { LEFT_OUT, READINGS } = await page('readings.js');
+const { PARTS, drawShip } = await page('schematic.js');
+const { unpack } = await page('ships.js');
+const { clock, metres, until } = await page('frame.js');
+
+// ---- The lists fit those of the app ----
+
+test('every reading of the game is on the page, or left out on purpose', () => {
+  const lines = file('docs/telemetry-fields.txt').toString().split('\n');
+  const fields = lines.filter((line) => line && !line.startsWith('#')).map((line) => line.split(/\s+/)[1]);
+  const shown = READINGS.flatMap(({ lines: list, more }) => [...list.map(([, field]) => field), more?.[0] ?? []].flat());
+  const isIn = (field, list) => list.some((each) => field === each || field.startsWith(`${each}.`));
+  assert.ok(fields.length > 100);
+  assert.deepEqual(fields.filter((field) => !isIn(field, shown) && !isIn(field, LEFT_OUT)), [], 'forgotten');
+  const isKnown = (each) => fields.some((field) => isIn(field, [each]));
+  assert.deepEqual([...shown, ...LEFT_OUT].filter((each) => !isKnown(each)), [], 'the game has no such field');
+});
+
+test('the buttons are the ones that the app allows', () => {
+  const code = file('src/edge/actions.rs').toString();
+  const list = code.slice(code.indexOf('const ALLOWED'));
+  const allowed = [...list.slice(0, list.indexOf('];')).matchAll(/"(\w+)"/g)].map(([, name]) => name);
+  assert.ok(allowed.length > 80);
+  const isAllowed = (action) => allowed.includes(action) || action.startsWith('emote_');
+  assert.deepEqual([...CONTROLS.keys()].filter((action) => !isAllowed(action)), [], 'the app would refuse these');
+  // SCM and NAV have a button each, so the one that goes from one to the other isn't needed.
+  assert.deepEqual(allowed.filter((action) => !CONTROLS.has(action)), ['v_master_mode_cycle']);
+  assert.equal(GROUPS.flatMap((group) => group.list).length, CONTROLS.size, 'a button is in two groups');
+});
+
+test('there are buttons for every ship', () => {
+  for (const name of ['Drake Cutlass Black', 'MISC Prospector', 'Drake Vulture', 'MISC Starfarer', '']) {
+    for (const action of quickFor(name)) assert.ok(CONTROLS.has(action), `${name}: ${action}`);
+    for (const onFoot of [true, false]) {
+      const groups = groupsFor(name, onFoot);
+      const known = GROUPS.map((group) => group.name);
+      assert.deepEqual([...groups].sort(), ['Quick', ...known.filter((group) => group !== 'Quick')].sort());
+    }
+  }
+});
+
+test('a button that the game does not offer is not shown', () => {
+  assert.equal(isOffered(new Set(['v_lights']), null, 'v_lights'), true);
+  assert.equal(isOffered(new Set(['v_lights']), null, 'v_vtol_toggle'), false);
+  assert.equal(isOffered(new Set(), null, 'v_lights'), true, 'the game has not said yet');
+});
+
+// ---- Lag, hits and landing ----
+
+const flying = (state = {}, instruments = {}, flight = {}) => ({
+  vehicle: {
+    state: {
+      class_name: 'X', health: 1, power: { shield_generators: true }, shields: { faces: [1, 1, 1, 1] },
+      flight: { instruments: { speed: 40, ...instruments }, state: { gear: 'DEPLOYED', ...flight } }, ...state,
+    },
+  },
+});
+const shields = (...faces) => flying({ shields: { faces } });
+
+test('tells which side was hit', () => {
+  assert.equal(hitText(hitBetween(shields(1, 1, 1, 1), shields(1, 1, 0.8, 1))), 'Hit from the left');
+  assert.equal(hitText(hitBetween(shields(1, 1, 1, 1), shields(0.8, 1, 1, 0.85))), 'Hit from the front and right');
+  assert.equal(hitText(hitBetween(flying(), flying({ health: 0.9 }))), 'Hull damaged');
+});
+
+test('does not take other changes for a hit', () => {
+  assert.equal(hitBetween(shields(1, 1, 1, 1), shields(0.9, 0.9, 0.9, 0.9)), null, 'the generator lost power');
+  assert.equal(hitBetween(shields(0.5, 0.5, 0.5, 0.5), shields(0.6, 0.4, 0.5, 0.5)), null, 'the pilot moved the shield');
+  assert.equal(hitBetween(shields(1, 1, 1, 1), flying({ class_name: 'Y', health: 0.2 })), null, 'another ship');
+  assert.equal(hitBetween(flying({ health: 0.5 }), flying({ health: 0.6 })), null, 'a repair');
+});
+
+test('says how hard you touch down', () => {
+  const at = (fall, height) => landingOf(flying({}, { vertical_speed_indicator: -fall, radar_altitude: height }));
+  assert.equal(at(2, 30).seconds, 15);
+  assert.equal(at(2, 5000), null, 'far up');
+  assert.equal(at(2, undefined), null, 'no ground below');
+  assert.deepEqual([0.5, 2, 5, 10, 20, 99].map((fall) => touchdown(fall).name), [
+    'Feather', 'Gentle', 'Bumpy', 'Hard', 'Crunch', 'Crunch',
+  ]);
+  assert.deepEqual([0, 1, 2, 24, 99].map(alongScale), [0, 0.2, 0.3, 1, 1]);
+});
+
+test('remembers how fast you fell just before you landed', () => {
+  let seen = NOTHING;
+  for (const [i, fall] of [3, 4, 2].entries()) {
+    const frame = flying({}, { vertical_speed_indicator: -fall, radar_altitude: 10 - i });
+    seen = watch(seen, frame, 1000 + i * 200);
+  }
+  seen = watch(seen, flying({}, {}, { is_landed: true }), 1600);
+  assert.deepEqual(seen.landed, { fall: 4, at: 1600 });
+  assert.equal(seen.landing, null);
+  assert.equal(watch(seen, null, 1800), NOTHING, 'the game is gone');
+});
+
+test('says whether it is you or the server', () => {
+  const sample = (change) => ({
+    pc: 90, processor: 5, graphics: 8, memory: 0.5, connection: 40, loss: 0, server: 28, longest: 40, ...change,
+  });
+  const title = (change) => lagOf([sample(change)]).title;
+  assert.equal(lagOf([]), null);
+  assert.equal(title({}), 'All smooth');
+  assert.equal(title({ server: 5 }), 'It’s the server, not you');
+  assert.equal(title({ pc: 30 }), 'Your PC is slow, not the server');
+  assert.equal(title({ pc: 30, server: 5 }), 'Mostly the server, and your PC is slow too');
+  assert.equal(lagOf([sample({ server: null, connection: null })]).rows.length, 1, 'no debug info about the rest');
+});
+
+test('writes numbers the short way', () => {
+  assert.deepEqual([clock(75), clock(3700)], ['1:15', '1:01:40']);
+  assert.deepEqual([metres(950), metres(12_300), metres(2.2e8)], ['950 m', '12.3 km', '220.0 Mm']);
+  assert.equal(until(26 * 3600e3), '1 day');
+});
+
+// ---- The hologram ----
+
+test('every ship can be drawn', () => {
+  const ships = JSON.parse(file('src/edge/page/ships.json')).map(unpack);
+  assert.ok(ships.length > 250);
+  for (const layout of ships) {
+    const drawing = drawShip(layout);
+    for (const name of ['hull', ...PARTS]) {
+      const { triangles = [], lines = [] } = (name === 'hull' ? drawing.hull : drawing.parts[name]) ?? {};
+      assert.ok([...triangles, ...lines].every(Number.isFinite), `${layout.name}: ${name}`);
+    }
+    assert.ok(drawing.spots.length > 0, `${layout.name} has no parts`);
+    for (const { place } of drawing.spots) {
+      const isInside = place.every((value, k) => Math.abs(value) <= drawing.half[k] * 1.6 + 0.2);
+      assert.ok(isInside, `${layout.name}: a part is far outside at ${place}`);
+    }
+  }
+});
+
+// ---- Models from the Fan Kit. The ship in these tests is made up. ----
+
+const madeUp = (kind) => {
+  const bytes = file(`scripts/page-tests/made-up-ship-${kind}.ctm`);
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length);
+};
+
+test('reads both kinds of packed models', () => {
+  const [exact, rounded] = [readModel(madeUp('mg1')), readModel(madeUp('mg2'))];
+  assert.equal(exact.places.length, rounded.places.length);
+  assert.equal(exact.corners.length, rounded.corners.length);
+  const sizes = [exact, rounded].map((model) => upright(model, false).size);
+  assert.ok(sizes[0].every((value, k) => Math.abs(value - sizes[1][k]) < 1e-3), `${sizes}`);
+});
+
+test('refuses a broken model', () => {
+  const whole = madeUp('mg2');
+  assert.throws(() => readModel(whole.slice(0, whole.byteLength / 2)));
+  assert.throws(() => readModel(new Uint8Array(100).buffer));
+  for (let at = 0; at < whole.byteLength; at += 7) {
+    const bent = new Uint8Array(whole.slice(0));
+    bent[at] ^= 0xff;
+    try {
+      const { corners, places } = readModel(bent.buffer);
+      assert.ok(corners.every((corner) => corner * 3 < places.length), `a corner without a place, byte ${at}`);
+    } catch (error) {
+      assert.ok(!(error instanceof assert.AssertionError), error.message);
+    }
+  }
+});
+
+test('turns a model the right way round, whichever way it lay', () => {
+  const { corners, places } = readModel(madeUp('mg1'));
+  /** How wide the ship is near its nose and near its tail. */
+  const ends = ({ places: turned, size }) =>
+    [1, -1].map((end) => {
+      let width = 0;
+      for (let i = 0; i < turned.length; i += 3) {
+        if (turned[i + 2] * end > size[2] * 0.4) width = Math.max(width, Math.abs(turned[i]));
+      }
+      return Math.round(width * 100);
+    });
+  const straight = upright({ corners, places });
+  assert.equal(straight.normals.length, corners.length * 3);
+  assert.ok(ends(straight)[0] < ends(straight)[1], 'the nose is the thin end');
+  const ways = {
+    'on its side': ([x, y, z]) => [-y, x, z], 'nose up': ([x, y, z]) => [x, -z, y], backwards: ([x, y, z]) => [-x, y, -z],
+    'to the left': ([x, y, z]) => [z, y, -x], larger: (place) => place.map((value) => value * 40 + 5),
+  };
+  for (const [name, way] of Object.entries(ways)) {
+    const lying = new Float32Array(places.length);
+    for (let i = 0; i < places.length; i += 3) lying.set(way([...places.slice(i, i + 3)]), i);
+    const ship = upright({ corners, places: lying });
+    assert.ok(ship.size.every((value, k) => Math.abs(value - straight.size[k]) < 1e-3), `${name}: ${ship.size}`);
+    assert.deepEqual(ends(ship), ends(straight), name);
+  }
+  const before = [...straight.places.slice(0, 3)];
+  turn(turn(straight, 'round'), 'round');
+  assert.deepEqual([...straight.places.slice(0, 3)], before);
+});
+
+test('knows a ship by its sides', () => {
+  const layout = { length: 30, width: 20, height: 10 };
+  assert.ok(misfit([2, 1, 3], layout) < 1e-9, 'the same ship, smaller');
+  assert.ok(misfit([3, 1, 2], layout) > 0.2);
+});
+
+/** A zip with these files, packed or not, as a zip program writes it. */
+function zipOf(files) {
+  const [parts, list] = [[], []];
+  let at = 0;
+  for (const { name, bytes, isPacked } of files) {
+    const [title, data] = [Buffer.from(name), isPacked ? deflateRawSync(bytes) : Buffer.from(bytes)];
+    const about = Buffer.alloc(26);
+    about.writeUInt16LE(20, 0);
+    about.writeUInt16LE(isPacked ? 8 : 0, 4);
+    about.writeUInt32LE(crc32(bytes), 10);
+    about.writeUInt32LE(data.length, 14);
+    about.writeUInt32LE(bytes.length, 18);
+    about.writeUInt16LE(title.length, 22);
+    const place = Buffer.alloc(14);
+    place.writeUInt32LE(at, 10);
+    const entry = [Buffer.from('PK\x03\x04'), about, title, data];
+    list.push(Buffer.from('PK\x01\x02\x14\x00'), about, place, title);
+    parts.push(...entry);
+    at += entry.reduce((sum, part) => sum + part.length, 0);
+  }
+  const end = Buffer.alloc(22);
+  end.write('PK\x05\x06');
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(Buffer.concat(list).length, 12);
+  end.writeUInt32LE(at, 16);
+  return new Blob([...parts, ...list, end]);
+}
+
+test('reads the files in a zip', async () => {
+  const model = Buffer.from(madeUp('mg2'));
+  const zip = zipOf([
+    { name: 'Kit/', bytes: Buffer.alloc(0) },
+    { name: 'Kit/Ship.ctm', bytes: model, isPacked: true },
+    { name: '__MACOSX/Kit/._Ship.ctm', bytes: model },
+    { name: 'Kit/logo.png', bytes: Buffer.from('logo') },
+  ]);
+  const files = await readZip(zip);
+  assert.deepEqual(files.map(({ name }) => name), ['Kit/Ship.ctm', 'Kit/logo.png']);
+  assert.deepEqual(Buffer.from(await files[0].read()), model);
+  assert.equal(Buffer.from(await files[1].read()).toString(), 'logo');
+  await assert.rejects(readZip(new Blob(['no zip'])), /not a zip/);
+});

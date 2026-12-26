@@ -12,6 +12,8 @@ const INGEST: &str = "/api/companion/ingest";
 #[derive(Clone, Debug)]
 pub struct Request {
     pub path: String,
+    /// The `authorization` header, in lower case.
+    pub authorization: String,
     pub body: Value,
 }
 
@@ -101,12 +103,12 @@ async fn read_request(socket: &mut TcpStream) -> Option<Request> {
     loop {
         if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
             let head = String::from_utf8_lossy(&data[..end]).to_ascii_lowercase();
-            let length: usize =
-                head.lines().find_map(|l| l.strip_prefix("content-length:")?.trim().parse().ok()).unwrap_or(0);
+            let header = |name: &str| head.lines().find_map(|line| line.strip_prefix(name)).unwrap_or("").trim();
+            let length: usize = header("content-length:").parse().unwrap_or(0);
             if data.len() >= end + 4 + length {
                 let path = head.split_whitespace().nth(1)?.to_owned();
                 let body = serde_json::from_slice(&data[end + 4..]).unwrap_or_default();
-                return Some(Request { path, body });
+                return Some(Request { path, authorization: header("authorization:").to_owned(), body });
             }
         }
         let n = socket.read(&mut chunk).await.ok()?;

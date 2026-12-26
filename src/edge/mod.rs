@@ -1,33 +1,37 @@
-//! The Edge screen: a page for a small touch screen on this PC, such as a Corsair Xeneon Edge. It shows the CML.tools side
-//! screen with live data of the member's own ship, and has buttons for that ship. Off until the member turns it on in the
-//! tray menu.
+//! The Edge screen: a page for a small touch screen on this PC, such as a Corsair Xeneon Edge. It shows everything that
+//! the game says about the member and their ship, five times a second, and has buttons for that ship. Off until the member
+//! turns it on in the tray menu; while it is off, nothing listens and no reading is prepared for it.
 //!
-//! The app serves the page itself, on 127.0.0.1 only, so nobody on another device can reach it. The page (page.js) shows
-//! CML.tools in a frame and passes messages between that frame and the app. What keeps the ship safe:
-//! - Every request needs the key from the member's own link, and must come from the page itself (`Request::is_ours`).
-//!   Another website that is open on this PC has neither.
+//! The app serves the page itself (src/edge/page), on 127.0.0.1 only, so nobody on another device can reach it. The page
+//! shows readings that never leave the PC, health and location too, so it gets them from the app and nowhere else. Only
+//! the org's op, ships and people come from CML.tools; the app asks for those (org.rs) and passes the answer on.
+//! What keeps the ship and the readings safe:
+//! - Every request for data needs the key from the member's own link, and must come from the page itself
+//!   (`Request::is_ours`). Another website that is open on this PC has neither.
+//! - The page can't load or send anything elsewhere (`page::POLICY`). No reading goes to CML.tools this way: org.rs only
+//!   sends the answer to a call for help.
 //! - A button press reaches the game through `Stage::press` and nowhere else: one press, one action. Nothing in the app
-//!   presses by itself, and the page only passes a press on just after a real touch.
+//!   presses by itself, and the page only presses just after a real touch.
 //! - Only the actions in actions.rs can be pressed, and only while the game offers them.
 
 mod actions;
 pub mod http;
+mod org;
+mod page;
 
 use std::net::Ipv4Addr;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use sc_telemetry_client::stream::{ActionsReceiver, ChannelReceiver, ContractReceiver, FrameReceiver, StatusReceiver};
 use sc_telemetry_client::{trigger_game_action, ClientError, ConnectionStatus};
-use sc_telemetry_proto::v1::TriggerGameActionStatus;
+use sc_telemetry_proto::v1::{game_event::GameEventType, TelemetryStreamResponse, TriggerGameActionStatus};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
-use tokio::time::Instant;
+use tokio::time::{timeout_at, Instant};
 
-use crate::config::Config;
-use crate::privacy::{frame_json, Privacy};
-use crate::site::{Site, SiteError};
+use crate::privacy::whole_frame;
 
 pub use http::serve;
 
@@ -76,17 +80,10 @@ pub struct Live {
 }
 
 /// What the running session shows to the Edge screen. The screen can be on without a session, and the other way round.
+#[derive(Default)]
 pub struct Stage {
     live: watch::Sender<Option<Live>>,
-    /// Location and health only go to the page if the member shares them with CML.tools, because the page comes from there.
-    privacy: watch::Sender<Privacy>,
     last_press: Mutex<Option<Instant>>,
-}
-
-impl Default for Stage {
-    fn default() -> Self {
-        Stage { live: watch::Sender::new(None), privacy: watch::Sender::default(), last_press: Mutex::default() }
-    }
 }
 
 impl Stage {
@@ -96,11 +93,6 @@ impl Stage {
 
     pub fn leave(&self) {
         self.live.send_replace(None);
-        self.set_privacy(Privacy::default());
-    }
-
-    pub fn set_privacy(&self, privacy: Privacy) {
-        self.privacy.send_replace(privacy);
     }
 
     fn live(&self) -> Option<Live> {
@@ -117,9 +109,8 @@ impl Stage {
             ConnectionStatus::Unauthenticated => "refused",
             _ => "waiting",
         };
-        let privacy = *self.privacy.borrow();
-        let frame = live.frames.borrow().as_ref().and_then(|frame| frame_json(frame, privacy));
-        let contract = privacy.location.then(|| contract(&live.contract)).flatten();
+        let frame = live.frames.borrow().as_ref().and_then(whole_frame);
+        let contract = contract(&live.contract);
         let actions = live
             .actions
             .borrow()
@@ -195,6 +186,7 @@ fn contract(contract: &ContractReceiver) -> Option<Value> {
     let details = kept.current()?.details.as_ref()?;
     Some(json!({
         "title": details.title,
+        "giver": details.giver_name,
         "objective": details.current_objective.as_ref().map(|o| &o.text),
         "done": details.objectives_completed,
         "total": details.objectives_total,
@@ -211,9 +203,9 @@ struct Reading {
 }
 
 impl Reading {
-    /// One line of JSON. The actions only when they changed.
-    fn line(&self, before: Option<&Reading>) -> String {
-        let mut line = json!({ "game": self.game, "frame": self.frame, "contract": self.contract });
+    /// One line of JSON, with the game's events since the line before. The actions only when they changed.
+    fn line(&self, before: Option<&Reading>, events: &[&str]) -> String {
+        let mut line = json!({ "game": self.game, "frame": self.frame, "contract": self.contract, "events": events });
         if before.is_none_or(|before| before.actions != self.actions) {
             line["actions"] = json!(self.actions);
         }
@@ -221,69 +213,66 @@ impl Reading {
     }
 }
 
-/// The address of the page on CML.tools, with a view key that the site makes for this PC. The key only shows what the
-/// member may see there; it can't control anything. It is kept in memory, and is new after each start of the app.
-struct View {
-    site: Site,
-    port: u16,
-    url: tokio::sync::Mutex<Option<String>>,
+/// Hears the game's events for one open page. An event is in one frame only, and most frames never become a reading.
+struct Listener {
+    live: watch::Receiver<Option<Live>>,
+    frames: Option<FrameReceiver>,
 }
 
-impl View {
-    fn new(config: &Config, port: u16) -> Self {
-        View { site: Site::new(config), port, url: tokio::sync::Mutex::default() }
+impl Listener {
+    /// Hears what happens from now on.
+    fn new(stage: &Stage) -> Self {
+        let mut listener = Listener { live: stage.live.subscribe(), frames: None };
+        listener.follow_session();
+        listener
     }
 
-    fn site_address(&self) -> &str {
-        &self.site.address
-    }
-
-    /// Gives the address, or a text for the member. `refused` is the end of a key that the site didn't take any more. If
-    /// that is still the one kept here, a new one is made. If not, another page has already asked.
-    async fn url(&self, refused: Option<&str>) -> Result<String, &'static str> {
-        let mut url = self.url.lock().await;
-        if let Some(url) = url.as_ref().filter(|url| refused.is_none_or(|end| !url.ends_with(end))) {
-            return Ok(url.clone());
+    fn follow_session(&mut self) {
+        self.frames = self.live.borrow_and_update().as_ref().map(|live| live.frames.clone());
+        if let Some(frames) = &mut self.frames {
+            frames.mark_unchanged();
         }
-        match self.site.side_key().await {
-            Ok(Ok(key)) => {
-                let fresh = format!("{}/side?app={}#{key}", self.site.address, self.port);
-                *url = Some(fresh.clone());
-                Ok(fresh)
+    }
+
+    /// Listens for this long.
+    async fn events(&mut self, time: Duration) -> Vec<&'static str> {
+        let end = Instant::now() + time;
+        let mut heard = Vec::new();
+        loop {
+            if self.live.has_changed().unwrap_or(false) {
+                self.follow_session();
             }
-            Ok(Err(reason)) => Err(match reason.as_str() {
-                "off" => {
-                    "You turned this screen off on CML.tools. Turn it on again on My profile, under App and sharing."
-                }
-                "not-allowed" => {
-                    "Your Discord role can't see the org's telemetry, so CML.tools doesn't show this screen."
-                }
-                _ => "CML.tools can't show this screen yet. Trying again.",
-            }),
-            Err(SiteError::NotPaired) => Err("This PC isn't paired with CML.tools. Pair it from the tray menu first."),
-            Err(SiteError::Other(_)) => Err("Can't reach CML.tools. Trying again."),
+            let Some(frames) = &mut self.frames else {
+                tokio::time::sleep_until(end).await;
+                return heard;
+            };
+            match timeout_at(end, frames.changed()).await {
+                Ok(Ok(())) => heard.extend(frames.borrow_and_update().iter().flat_map(events_in)),
+                // The session is over.
+                Ok(Err(_)) => self.frames = None,
+                Err(_) => return heard,
+            }
+        }
+    }
+
+    /// Waits until there is something new for the page since `before`, or until it is time to say that the app is still
+    /// there. Gives the reading, and the events until then.
+    async fn next_reading(&mut self, stage: &Stage, before: &Reading) -> (Reading, Vec<&'static str>) {
+        let started = Instant::now();
+        loop {
+            let events = self.events(READING_EVERY).await;
+            let reading = stage.reading();
+            if reading != *before || !events.is_empty() || started.elapsed() >= STILL_THERE_EVERY {
+                return (reading, events);
+            }
         }
     }
 }
 
-/// Waits until there is something new for the page since `before`, or until it is time to say that the app is still there.
-async fn next_reading(stage: &Stage, before: &Reading) -> Reading {
-    let started = Instant::now();
-    loop {
-        tokio::time::sleep(READING_EVERY).await;
-        let reading = stage.reading();
-        if reading != *before || started.elapsed() >= STILL_THERE_EVERY {
-            return reading;
-        }
-    }
-}
-
-/// Everything that the answer to a request needs.
-struct Desk {
-    stage: Arc<Stage>,
-    view: View,
-    key: String,
-    port: u16,
+/// The names that the game gives to what happened, such as `GAME_EVENT_TYPE_ACTOR_DOWNED`.
+fn events_in(frame: &TelemetryStreamResponse) -> impl Iterator<Item = &'static str> + use<'_> {
+    let events = frame.events.iter().flat_map(|events| &events.events);
+    events.map(|event| event.r#type()).filter(|kind| *kind != GameEventType::Unspecified).map(|kind| kind.as_str_name())
 }
 
 #[cfg(test)]

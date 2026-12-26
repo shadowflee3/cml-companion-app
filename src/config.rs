@@ -30,12 +30,23 @@ pub struct Config {
     /// "Pause sharing" in the tray menu. Kept here so that sharing stays paused after a restart or an update.
     #[serde(default)]
     pub paused: bool,
-    /// "Edge screen" in the tray menu.
+    /// "Edge screen on this PC" in the tray menu, for the page with all readings (since 0.8.0).
     #[serde(default)]
-    pub edge_screen: bool,
+    pub edge_page: bool,
+    /// The same choice in 0.6.0 and 0.7.0. That page showed less, so an old yes doesn't count for this one. It is only
+    /// read, to tell the member once why the screen is off, and not written again.
+    #[serde(default, rename = "edge_screen", skip_serializing)]
+    pub edge_page_before: bool,
     /// The key in the link of the Edge screen. It is only of use on this PC.
     #[serde(default)]
     pub edge_key: Option<String>,
+}
+
+impl Config {
+    /// The key of the Edge screen, if the member turned the screen on. Without this nothing listens for it.
+    pub fn edge_key_if_on(&self) -> Option<&str> {
+        self.edge_key.as_deref().filter(|_| self.edge_page && self.token.is_some())
+    }
 }
 
 pub fn path() -> PathBuf {
@@ -107,7 +118,7 @@ pub fn forget_member() -> io::Result<()> {
         c.token = None;
         c.sc_handle = None;
         c.paused = false;
-        c.edge_screen = false;
+        c.edge_page = false;
         c.edge_key = None;
     })
 }
@@ -170,5 +181,33 @@ mod tests {
         let config: Config = serde_json::from_str(old).unwrap();
         assert!(!config.paused);
         assert_eq!(config.auto_update, None);
+        assert_eq!(config.edge_key_if_on(), None);
+    }
+
+    #[test]
+    fn the_edge_screen_is_off_until_the_member_turns_it_on() {
+        let on =
+            || Config { edge_page: true, edge_key: Some("k".into()), token: Some("t".into()), ..Default::default() };
+        assert_eq!(on().edge_key_if_on(), Some("k"));
+        assert_eq!(Config::default().edge_key_if_on(), None);
+        assert_eq!(Config { edge_page: false, ..on() }.edge_key_if_on(), None);
+        assert_eq!(Config { token: None, ..on() }.edge_key_if_on(), None, "not paired");
+    }
+
+    /// The page of 0.7.0 showed less, so the member is asked again. Their link stays the same.
+    #[test]
+    fn a_yes_to_an_older_edge_screen_does_not_count() {
+        let folder = crate::test_folder("config-edge");
+        let path = folder.join("config.json");
+        fs::write(&path, r#"{"site":"https://cml.tools","token":"t","edge_screen":true,"edge_key":"k"}"#).unwrap();
+        let config = read(&path).unwrap();
+        assert!(config.edge_page_before);
+        assert_eq!(config.edge_key_if_on(), None);
+
+        update_file(&path, |c| c.edge_page = true).unwrap();
+        let config = read(&path).unwrap();
+        assert_eq!(config.edge_key_if_on(), Some("k"));
+        assert!(!config.edge_page_before, "told once");
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

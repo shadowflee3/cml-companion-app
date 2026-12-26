@@ -90,8 +90,8 @@ pub fn items(facts: Facts) -> Vec<Item> {
             Item::Do(Action::ImportBlueprints, "Import blueprints from game log now".into())
         });
         items.push(Item::Separator);
-        items.push(Item::Switch(Action::ToggleEdgeScreen, "Edge screen on this PC", config.edge_screen));
-        if config.edge_screen {
+        items.push(Item::Switch(Action::ToggleEdgeScreen, "Edge screen on this PC", config.edge_page));
+        if config.edge_page {
             items.push(Item::Do(Action::EdgeLink, EDGE_LINK.into()));
         }
     } else {

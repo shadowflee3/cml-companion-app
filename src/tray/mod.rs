@@ -137,6 +137,7 @@ pub fn main() -> ExitCode {
     desktop::on_change(notify_window);
     icon::add();
     edge_screen::start_if_on();
+    desktop::edge_screen::say_if_off_since_update();
     show_what_is_needed();
     updates::say_if_just_updated();
     desktop::updates::start_checking(runtime.handle());

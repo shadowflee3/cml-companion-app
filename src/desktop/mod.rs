@@ -3,6 +3,7 @@
 //!
 //! The background tasks write what happened to `Shared` and then call `changed`, which wakes up the part that draws.
 
+pub mod edge_screen;
 pub mod menu;
 pub mod pair;
 pub mod status;

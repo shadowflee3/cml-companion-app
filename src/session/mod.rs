@@ -459,7 +459,6 @@ impl Session {
             self.queue.retain(|event| event["kind"] != "kill_log");
         }
         self.tracker.set_privacy(new.privacy());
-        self.control.stage.set_privacy(new.privacy());
         // A shorter interval (an op just started) counts from the last upload, not from the next one.
         self.next_upload = self.next_upload.min(self.last_upload + new.interval);
         self.settings = Some(new);

@@ -1,5 +1,5 @@
-//! The very small web server behind the Edge screen. It listens on 127.0.0.1 and knows five addresses. On Linux, the app's
-//! window uses the same parts (linux/window.rs).
+//! The very small web server behind the Edge screen. It listens on 127.0.0.1, and knows the files of the page and three
+//! addresses with data. On Linux, the app's window uses the same parts (linux/window.rs).
 
 use std::future::Future;
 use std::sync::Arc;
@@ -12,23 +12,29 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
-use super::{next_reading, Desk, Reading, Stage, View};
+use super::org::Org;
+use super::{page, Listener, Reading, Stage};
 use crate::config::Config;
 
-const PAGE: &str = include_str!("page.html");
-const SCRIPT: &str = include_str!("page.js");
-
-/// Most connections at a time. One screen needs two.
+/// Most connections at a time. A browser opens up to six for one screen.
 const MAX_CONNECTIONS: usize = 16;
 /// Largest request, in bytes.
 const MAX_REQUEST: usize = 16 * 1024;
 /// How long a request may take to arrive, and how long the page may take to accept a reading.
 const PATIENCE: Duration = Duration::from_secs(5);
 
+/// Everything that the answer to a request needs.
+struct Desk {
+    stage: Arc<Stage>,
+    org: Org,
+    key: String,
+    port: u16,
+}
+
 /// Serves the Edge screen until this is dropped. That also closes every connection.
 pub async fn serve(listener: TcpListener, stage: Arc<Stage>, key: String, config: Config) {
     let port = listener.local_addr().map_or(super::PORT, |address| address.port());
-    let desk = Arc::new(Desk { stage, view: View::new(&config, port), key, port });
+    let desk = Arc::new(Desk { stage, org: Org::new(&config), key, port });
     accept_all(listener, move |socket| answer(socket, desk.clone())).await;
 }
 
@@ -55,8 +61,8 @@ where
 
 pub struct Request {
     pub method: String,
+    /// Without what follows a question mark.
     pub path: String,
-    query: String,
     headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
@@ -85,13 +91,12 @@ impl Request {
         let mut lines = head.split("\r\n");
         let mut first = lines.next()?.split(' ');
         let (method, target) = (first.next()?.to_owned(), first.next()?);
-        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        let path = target.split('?').next()?.to_owned();
         let headers: Vec<_> = lines
             .filter_map(|line| line.split_once(':'))
             .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_owned()))
             .collect();
-        let (path, query) = (path.to_owned(), query.to_owned());
-        let mut request = Request { method, path, query, headers, body: data.split_off(end + 4) };
+        let mut request = Request { method, path, headers, body: data.split_off(end + 4) };
         let length: usize = request.header("content-length").map_or(Some(0), |text| text.parse().ok())?;
         if length > MAX_REQUEST {
             return None;
@@ -141,37 +146,20 @@ async fn answer(mut socket: TcpStream, desk: Arc<Desk>) -> std::io::Result<()> {
     if !request.is_for_this_pc(desk.port) {
         return send(&mut socket, "403 Forbidden", "text/plain", "", "Not here.").await;
     }
-    match (request.method.as_str(), request.path.as_str()) {
-        ("GET", "/") => {
-            // The page may only load this app's script, talk to this app, and show CML.tools in its frame.
-            let policy = format!(
-                "content-security-policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; \
-                 connect-src 'self'; frame-src {}; base-uri 'none'; form-action 'none'\r\n",
-                desk.view.site_address()
-            );
-            return send(&mut socket, "200 OK", "text/html; charset=utf-8", &policy, PAGE).await;
-        }
-        ("GET", "/edge.js") => {
-            return send(&mut socket, "200 OK", "text/javascript; charset=utf-8", "", SCRIPT).await;
-        }
-        _ => {}
+    // The files hold no data of the member's, so they need no key.
+    if let ("GET", Some(file)) = (request.method.as_str(), page::file(&request.path)) {
+        return send(&mut socket, "200 OK", file.kind, page::POLICY, file.bytes).await;
     }
     if !request.is_ours(desk.port) || !request.has_key(&desk.key) {
         let text = "This link doesn't fit any more. Choose Copy Edge screen link in the tray menu, and use that one.";
         return send_json(&mut socket, "401 Unauthorized", &json!({ "message": text, "status": "wrong_key" })).await;
     }
+    let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
     match (request.method.as_str(), request.path.as_str()) {
-        ("GET", "/site") => {
-            let refused = request.query.strip_prefix("refused=").filter(|end| !end.is_empty());
-            let body = match desk.view.url(refused).await {
-                Ok(url) => json!({ "url": url }),
-                Err(message) => json!({ "message": message }),
-            };
-            send_json(&mut socket, "200 OK", &body).await
-        }
         ("GET", "/live") => stream(&mut socket, &desk.stage).await,
+        ("GET", "/org") => send_json(&mut socket, "200 OK", &desk.org.news().await).await,
+        ("POST", "/org") => send_json(&mut socket, "200 OK", &desk.org.answer_call(&body).await).await,
         ("POST", "/press") => {
-            let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
             let action = body["action"].as_str().unwrap_or_default();
             let hold = body["hold"].as_u64().and_then(|ms| u32::try_from(ms).ok());
             let status = desk.stage.press(action, hold).await;
@@ -184,12 +172,14 @@ async fn answer(mut socket: TcpStream, desk: Arc<Desk>) -> std::io::Result<()> {
 /// Sends readings, one line of JSON each, until the page goes away.
 async fn stream(socket: &mut TcpStream, stage: &Stage) -> std::io::Result<()> {
     start_stream(socket).await?;
+    let mut listener = Listener::new(stage);
     let mut before: Option<Reading> = None;
-    let mut reading = stage.reading();
+    let (mut reading, mut events) = (stage.reading(), Vec::new());
     loop {
-        write(socket, reading.line(before.as_ref()).as_bytes()).await?;
-        let next = next_reading(stage, &reading).await;
-        before = Some(std::mem::replace(&mut reading, next));
+        write(socket, reading.line(before.as_ref(), &events).as_bytes()).await?;
+        let next = listener.next_reading(stage, &reading).await;
+        events = next.1;
+        before = Some(std::mem::replace(&mut reading, next.0));
     }
 }
 
@@ -210,11 +200,18 @@ fn head(status: &str, kind: &str, more: &str) -> String {
     )
 }
 
-pub async fn send(socket: &mut TcpStream, status: &str, kind: &str, more: &str, body: &str) -> std::io::Result<()> {
+pub async fn send(
+    socket: &mut TcpStream,
+    status: &str,
+    kind: &str,
+    more: &str,
+    body: impl AsRef<[u8]>,
+) -> std::io::Result<()> {
+    let body = body.as_ref();
     let more = format!("content-length: {}\r\n{more}", body.len());
-    write(socket, (head(status, kind, &more) + body).as_bytes()).await
+    write(socket, &[head(status, kind, &more).as_bytes(), body].concat()).await
 }
 
 pub async fn send_json(socket: &mut TcpStream, status: &str, body: &Value) -> std::io::Result<()> {
-    send(socket, status, "application/json", "", &body.to_string()).await
+    send(socket, status, "application/json", "", body.to_string()).await
 }

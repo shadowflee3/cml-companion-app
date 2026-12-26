@@ -1,0 +1,66 @@
+//! The files of the page. They are part of the app, so the page needs no other computer: it works without internet, and
+//! nobody can change it on its way here. src/edge/page has them as they are; nothing is built or packed.
+
+/// What the page may do, for the browser to enforce: only files and data of this app, and no code in the page itself.
+/// `blob:` is the logo from a kit that the member picked on their own PC (models.js).
+pub const POLICY: &str = "content-security-policy: default-src 'none'; script-src 'self'; style-src 'self'; \
+    font-src 'self'; img-src blob:; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'\r\n";
+
+pub struct File {
+    pub kind: &'static str,
+    pub bytes: &'static [u8],
+}
+
+const HTML: &str = "text/html; charset=utf-8";
+const SCRIPT: &str = "text/javascript; charset=utf-8";
+const STYLE: &str = "text/css; charset=utf-8";
+const JSON: &str = "application/json";
+const FONT: &str = "font/woff2";
+
+macro_rules! files {
+    ($($path:literal $kind:ident $file:literal)*) => {
+        /// The file at an address. Only these can be asked for, whatever the address is.
+        pub fn file(path: &str) -> Option<File> {
+            match path {
+                $($path => Some(File { kind: $kind, bytes: include_bytes!(concat!("page/", $file)) }),)*
+                _ => None,
+            }
+        }
+
+        #[cfg(test)]
+        pub const PATHS: &[&str] = &[$($path),*];
+    };
+}
+
+files! {
+    "/" HTML "index.html"
+    "/style.css" STYLE "style.css"
+    "/font.woff2" FONT "font.woff2"
+    "/ships.json" JSON "ships.json"
+    "/app.js" SCRIPT "app.js"
+    "/buttons.js" SCRIPT "buttons.js"
+    "/controls.js" SCRIPT "controls.js"
+    "/dom.js" SCRIPT "dom.js"
+    "/engineering.js" SCRIPT "engineering.js"
+    "/figures.js" SCRIPT "figures.js"
+    "/flight.js" SCRIPT "flight.js"
+    "/frame.js" SCRIPT "frame.js"
+    "/gl.js" SCRIPT "gl.js"
+    "/hologram.js" SCRIPT "hologram.js"
+    "/link.js" SCRIPT "link.js"
+    "/model.js" SCRIPT "model.js"
+    "/model-worker.js" SCRIPT "model-worker.js"
+    "/models.js" SCRIPT "models.js"
+    "/my-ship.js" SCRIPT "my-ship.js"
+    "/org.js" SCRIPT "org.js"
+    "/pen.js" SCRIPT "pen.js"
+    "/plain.js" SCRIPT "plain.js"
+    "/readings.js" SCRIPT "readings.js"
+    "/real-ship.js" SCRIPT "real-ship.js"
+    "/schematic.js" SCRIPT "schematic.js"
+    "/ships.js" SCRIPT "ships.js"
+    "/signals.js" SCRIPT "signals.js"
+    "/systems.js" SCRIPT "systems.js"
+    "/ui.js" SCRIPT "ui.js"
+    "/you.js" SCRIPT "you.js"
+}

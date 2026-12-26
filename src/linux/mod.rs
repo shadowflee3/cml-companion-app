@@ -32,7 +32,7 @@ use self::tray::{Look, TrayIcon};
 use self::window::Window;
 use crate::desktop::menu::{self, Action, Facts, Item};
 use crate::desktop::pair::{self, Pairing};
-use crate::desktop::{self, is_paired, shared, status, updates, Session};
+use crate::desktop::{self, edge_screen, is_paired, shared, status, updates, Session};
 use crate::edge::{self, Stage};
 use crate::session::End;
 use crate::{config, secret, update, VERSION};
@@ -190,6 +190,7 @@ impl App {
             quits: false,
         };
         app.start_edge_if_on();
+        edge_screen::say_if_off_since_update();
         Ok(app)
     }
 
@@ -417,22 +418,17 @@ impl App {
                 self.pair();
                 self.open_window(from);
             }
-            Action::ToggleEdgeScreen if config::load().edge_screen => {
+            Action::ToggleEdgeScreen if config::load().edge_page => {
                 self.stop_edge();
-                if let Err(e) = config::update(|c| c.edge_screen = false) {
+                if let Err(e) = edge_screen::turn_off() {
                     let text = format!("It is off until the app restarts, but that could not be saved: {e}");
-                    self.tell("Edge screen", &text);
+                    self.tell(edge_screen::TITLE, &text);
                 }
                 if matches!(self.panel, Panel::EdgeLink) {
                     self.panel = Panel::Nothing;
                 }
             }
-            Action::ToggleEdgeScreen => {
-                let question = "Turn on the Edge screen?\n\nIt is a page for a second screen on this PC, such as a \
-                    small touch screen. It shows your org and your own ship, and has buttons for your own ship.\n\nThe \
-                    buttons only work on this PC. Each one presses one action in the game, and only when you touch it.";
-                self.show(Panel::Question(action, question.into()), from);
-            }
+            Action::ToggleEdgeScreen => self.show(Panel::Question(action, edge_screen::QUESTION.into()), from),
             Action::EdgeLink => self.show(Panel::EdgeLink, from),
             Action::Install => self.install(),
             Action::ToggleAutostart => {
@@ -582,21 +578,8 @@ impl App {
 
     /// Starts to serve the page if the member turned it on.
     fn start_edge_if_on(&mut self) {
-        let config = config::load();
-        let (true, Some(_), Some(key)) = (config.edge_screen, &config.token, config.edge_key.clone()) else {
-            return;
-        };
         self.stop_edge();
-        let stage = self.stage.clone();
-        self.edge = Some(self.runtime.spawn(async move {
-            match edge::listen().await {
-                Ok(listener) => edge::serve(listener, stage, key, config).await,
-                Err(problem) => {
-                    shared().tell("Edge screen", &problem);
-                    desktop::changed();
-                }
-            }
-        }));
+        self.edge = edge_screen::start(&self.runtime, &self.stage);
     }
 
     fn stop_edge(&mut self) {
@@ -606,12 +589,8 @@ impl App {
     }
 
     fn turn_on_edge(&mut self) {
-        let saved = config::update(|c| {
-            c.edge_screen = true;
-            c.edge_key.get_or_insert_with(edge::new_key);
-        });
-        if let Err(e) = saved {
-            self.tell("Edge screen", &format!("Could not turn it on: {e}"));
+        if let Err(e) = edge_screen::turn_on() {
+            self.tell(edge_screen::TITLE, &format!("Could not turn it on: {e}"));
             return;
         }
         self.start_edge_if_on();
