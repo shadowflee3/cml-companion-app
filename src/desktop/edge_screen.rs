@@ -17,7 +17,8 @@ pub const TITLE: &str = "Edge screen";
 pub const QUESTION: &str = "Turn on the Edge screen?\n\nThe app then shows a page on this PC, for a touch screen such as a \
     Corsair Xeneon Edge. The page gets everything that the game tells the app: your ship, your health, where you are, your \
     contract and your money.\n\nAll of that stays on this PC. Only the org's op, ships and people come from cml.tools.\n\n\
-    The page also has buttons for your ship. Each touch presses one button in the game.";
+    The page also has buttons for your ship. Each touch presses one button in the game. Send my spot types one command \
+    into the game's chat, and tells you before the first time.";
 
 /// Serves the page, if the member turned it on. It stops, and closes every open page, when the task is aborted.
 pub fn start(runtime: &Handle, stage: &Arc<Stage>) -> Option<JoinHandle<()>> {

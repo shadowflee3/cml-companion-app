@@ -14,6 +14,12 @@
   asks for https. The app now says so when that happens.
 - The hologram has the shape of your ship for 240 ships, from the drawings that Sokren made by hand for
   [SC Telemetry Deck](https://github.com/Sokren/sc-telemetry-deck) (MPL 2.0). The others keep our own simpler drawing.
+- New on the Edge screen: **Report danger**. Members on your game server get a warning about an interdiction, pirates or
+  another danger, for an hour. The app shows it as a message too, also without an Edge screen.
+- New on the Edge screen: **Send my spot**, for when you need a rescue. Who comes to help gets your exact position, and
+  the way there. The game only tells that position when `/showlocation` is typed in its chat. **So on Windows the app
+  types that for you, only when you tap the button.** On Linux you type it yourself and paste the answer. PRIVACY.md
+  says what is sent, who sees it and when it is deleted.
 
 ## 0.7.0 (December 26, 2026)
 

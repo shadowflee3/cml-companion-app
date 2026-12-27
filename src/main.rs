@@ -4,13 +4,14 @@
 //!
 //! It never reads game memory, never sends aUEC or CrimeStat, and never asks for the RSI password. The Game Telemetry
 //! passphrase only goes to the game on this PC. It only presses a game action when the member touches a button on their
-//! own Edge screen, which is off until they turn it on.
+//! own Edge screen, which is off until they turn it on. One tap there can also type `/showlocation` in the game's chat.
 //!
 //! Where to start reading:
 //! - `Settings::may_send` in settings.rs says whether the member's settings allow telemetry.
 //! - `Session::may_send` in session/mod.rs adds Pause and the age of those settings. `Session::upload` asks it, and is the
 //!   only place that sends telemetry.
 //! - edge/mod.rs is the Edge screen. `Stage::press` is the only place that presses a game action.
+//! - chat/typing.rs is the only place that presses keys.
 //! - privacy.rs takes out what the member keeps on their PC.
 //!
 //! Starting the app without arguments (a double-click, the list of apps, or the start at sign-in) runs it in the system
@@ -22,11 +23,13 @@
 
 mod address;
 mod blueprints;
+mod chat;
 mod cli;
 mod config;
 mod desktop;
 mod edge;
 mod gamelog;
+mod here;
 mod icon_draw;
 mod kills;
 mod mock;

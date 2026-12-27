@@ -21,6 +21,9 @@ const { drawShip } = await page('drawn-ship.js');
 const { drawSchematic } = await page('schematic.js');
 const { unpack } = await page('ships.js');
 const { clock, metres, until } = await page('frame.js');
+const { BODIES } = await page('bodies.js');
+const { bodyAt, compass, turnText, turnTo, wayTo } = await page('where.js');
+const { answerText, wayText } = await page('spot.js');
 
 // ---- The lists fit those of the app ----
 
@@ -300,4 +303,87 @@ test('reads the files in a zip', async () => {
   assert.deepEqual(Buffer.from(await files[0].read()), model);
   assert.equal(Buffer.from(await files[1].read()).toString(), 'logo');
   await assert.rejects(readZip(new Blob(['no zip'])), /not a zip/);
+});
+
+// ---- The way to someone ----
+
+/** A place on a planet or moon by its latitude and longitude in degrees, `up` metres above the ground. */
+function placeOn(name, latitude, longitude, up = 0) {
+  const body = BODIES.find((each) => each.name === name);
+  const [lat, lon] = [latitude, longitude].map((angle) => (angle * Math.PI) / 180);
+  const far = body.radius + up;
+  return {
+    x: body.x + far * Math.cos(lat) * Math.cos(lon),
+    y: body.y + far * Math.cos(lat) * Math.sin(lon),
+    z: body.z + far * Math.sin(lat),
+    at: 0,
+  };
+}
+const isNear = (value, wanted, most, what) => assert.ok(Math.abs(value - wanted) <= most, `${what}: ${value}`);
+
+test('the way to someone on the same moon', () => {
+  // A degree on Daymar, 295 km from its middle, is 5149 metres.
+  for (const [latitude, longitude, bearing] of [[1, 20, 0], [0, 21, 90], [-1, 20, 180], [0, 19, 270]]) {
+    const way = wayTo(placeOn('Daymar', latitude, longitude), placeOn('Daymar', 0, 20, 500), 500);
+    isNear(turnTo(way.bearing, bearing), 0, 0.1, `bearing to ${latitude}, ${longitude}`);
+    isNear(way.distance, 5149, 1, 'distance');
+    isNear(way.above, -500, 0.01, 'height');
+  }
+  const close = wayTo(placeOn('Daymar', 10, 20), placeOn('Daymar', 10.0001, 20));
+  isNear(close.distance, 0.51, 0.1, 'half a metre');
+});
+
+test('a spot turns with its planet', () => {
+  const hour = 3600000;
+  const spot = placeOn('Daymar', 10, 20);
+  // Daymar turns once in 2.48 hours. So an hour later the same spot is this much further.
+  const later = { ...placeOn('Daymar', 10, 20 + 360 / 2.48), at: hour };
+  isNear(wayTo(spot, later).distance, 0, 1, 'the same spot an hour later');
+  assert.ok(wayTo(spot, { ...spot, at: 60000 }).distance > 10000, 'who hangs still among the stars doesn’t stay there');
+  // This one doesn't turn.
+  isNear(wayTo(placeOn('Delamar', 5, 5), { ...placeOn('Delamar', 5, 5), at: hour }).distance, 0, 1, 'Delamar');
+});
+
+test('no direction where it would be a guess', () => {
+  const spot = placeOn('Yela', 0, 0);
+  assert.equal(wayTo(spot, placeOn('Daymar', 0, 0)).body.name, 'Yela');
+  const space = { x: 1e9, y: 0, z: 0, at: 0 };
+  assert.deepEqual(wayTo(space, { x: 1e9, y: 3000, z: 4000, at: 0 }), { distance: 5000 });
+  // The game says another height than the list of moons does, so something about it is wrong.
+  assert.deepEqual(Object.keys(wayTo(spot, placeOn('Yela', 1, 0, 1000), 90000)), ['distance']);
+  assert.ok('bearing' in wayTo(spot, placeOn('Yela', 1, 0, 1000), 1400));
+});
+
+test('every planet and moon has its own room', () => {
+  assert.equal(new Set(BODIES.map(({ name }) => name)).size, BODIES.length);
+  for (const body of BODIES) assert.equal(bodyAt(placeOn(body.name, 30, 40, 1000)), body, body.name);
+});
+
+test('says the way in few words', () => {
+  assert.deepEqual([0, 4, -40, 90, 178].map(turnText), [
+    'Straight ahead', 'Straight ahead', 'Turn left 40\u00b0', 'Turn right 90\u00b0', 'Turn around',
+  ]);
+  assert.equal(turnTo(10, 350), 20);
+  assert.deepEqual([0, 44, 359, 225].map(compass), ['north', 'north-east', 'north', 'south-west']);
+
+  const own = { ...placeOn('Daymar', 0, 20, 8000), altitude: 8000 };
+  const spot = placeOn('Daymar', 0, 21);
+  const flying = wayText(spot, own, 50);
+  assert.equal(flying.words, 'Turn right 40\u00b0');
+  assert.equal(flying.more, '5149 m along the ground, 8000 m lower, heading 90\u00b0');
+  assert.equal(wayText(spot, own, null).words, 'Go east, 90\u00b0');
+  const [there, here] = [0, 4000].map((y) => ({ x: 1e9, y, z: 0, at: 0 }));
+  assert.equal(wayText(there, here, 50).words, '4000 m away', 'a straight line, in open space');
+  assert.match(wayText(spot, null, 50).words, /^Check where you are/);
+  assert.match(wayText({ ...spot, here: false }, own, 50).words, /another game server/);
+  assert.match(wayText(placeOn('Yela', 0, 0), own, 50).words, /^Go to Yela first/);
+});
+
+test('each word of the app about your spot has a text', () => {
+  const code = ['src/chat/mod.rs', 'src/chat/typing.rs', 'src/edge/http.rs', 'src/edge/org.rs'].map((path) => file(path).toString());
+  const parts = code.map((text) => text.split('#[cfg(test)]')[0]).join('\n');
+  const words = [...parts.matchAll(/(?:Err\(|ok_or\(|=> |return )"([a-z]+_[a-z_]+)"/g)].map(([, word]) => word);
+  assert.ok(words.length > 12, words.join());
+  const missing = words.filter((word) => word !== 'by_hand' && answerText(word) === answerText('what?'));
+  assert.deepEqual(missing, []);
 });

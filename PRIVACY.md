@@ -17,6 +17,7 @@ The app has no ads, no analytics and no other server.
 | 20 seconds after start, then every 6 hours. Every 5 minutes after a failed check, or while an update waits until the app isn't connected to the game | A request for the newest app version, which says if you have Windows or Linux. This also happens before you pair, and with automatic updates off |
 | An update is installed | A request for the new app file |
 | You turned on the Edge screen, and its page is open | A request for your org's op, ships and people, every 5 to 15 seconds. For that the app first gets a key, with this PC's token. If you touch **I'm on it** for someone who needs help, or take that back, the site hears that too |
+| You touch **Report danger** or **Send my spot** on the Edge screen, or say that one is over | See "Danger reports" and "Send my spot" below |
 
 Every request says which app version you have. Like any website, cml.tools also sees your IP address.
 
@@ -54,7 +55,7 @@ seconds. After a big change, such as a new seat or a death, it sends within a fe
 - Your tracked contract: its id, title, objective, giver, progress and time limit.
 - Which game server you are on, if "Game Telemetry Debug Info" is on in the game.
 
-The game doesn't give the app your exact position.
+The game's telemetry doesn't have your exact position. The app only gets that for one tap of yours: see "Send my spot".
 
 ## Only if you also tick health
 
@@ -81,18 +82,48 @@ screen on this PC** in the tray menu and say yes. While it is off, nothing liste
 - **The page is part of the app.** It doesn't come from cml.tools or from any other site, and the browser keeps it from
   loading or sending anything elsewhere.
 - **It shows everything that the game tells the app**, also what you don't share: your health, where you are, your
-  contract, your aUEC balance and your CrimeStat. None of that is sent anywhere for it. What goes to cml.tools stays as
-  described above. If others can see your screen, for example on a stream, they can read it there.
+  contract, your aUEC balance and your CrimeStat. None of that is sent anywhere for it, apart from what you send with
+  the two buttons below. What goes to cml.tools otherwise stays as described above. If others can see your screen, for
+  example on a stream, they can read it there.
 - It also works while sharing is paused, because nothing is uploaded for it.
-- **Your touches go to the game only.** cml.tools doesn't hear which buttons you press. The one exception is **I'm on
-  it**, because its use is that the others see it.
+- **Your touches go to the game only.** cml.tools doesn't hear which buttons you press. The exceptions are **I'm on
+  it**, **Report danger** and **Send my spot**, because their use is that the others see it.
 - **The org's op, ships and people** are what you may see on cml.tools. The app asks for them with a key of its own,
   which can only look and answer a call for help. You can turn this off on **My profile**.
 - **Your choices on the page** stay in the browser that shows it: the buttons in **Quick**, the last tab and your last
   ship. So do ship models that you load from RSI's Fan Kit.
 
+## Danger reports, only when you touch the button
+
+**Report danger** on the Edge screen sends the kind of danger that you pick, the place, where you are jumping to, and which
+game server you are on. It works whatever you share otherwise, because you press it yourself. Org members see it with your
+name, the place and the time, and those on the same game server get a warning. It ends after an hour, or when somebody
+says that it is over. The site deletes it a week later.
+
+To know which reports are about your own game server, the app compares them on your PC. Nothing is sent for that.
+
+## Send my spot, only when you touch the button
+
+**Send my spot** on the Edge screen asks your org for a rescue. **Check where I am** is for who goes to help.
+
+- **What the app does:** on Windows it brings the game to the front, opens the chat and enters `/showlocation`, by pressing
+  Enter, Ctrl+V and Enter. The game answers by copying your exact position to the clipboard, and the app reads it there. On
+  Linux, or if you like that better, you type the command and paste the answer into the page.
+- **The clipboard:** what you copied last is gone after that. The app doesn't look at it. For up to three seconds after the
+  command it reads what is new on the clipboard, up to 200 characters, and only keeps a position. Your position stays on
+  the clipboard until you copy something else.
+- **What Send my spot sends:** the exact position, the place, your ship and your game server. It works whatever you share
+  otherwise, also while sharing is paused.
+- **Who sees it:** everyone who sees calls for help on cml.tools gets your name, your ship and the place. The exact position
+  only goes to members who press **I'm on it** for you.
+- **When it is deleted:** when you tap **I'm fine now**, after 3 hours, or when you died and are back, if you share that. The site keeps no
+  history of positions. With rescue alerts on, the message on Discord says that you asked for help, without the place.
+- **Check where I am sends nothing.** Your position stays in the page until you close it.
+
 ## Never
 
+- Your exact position, unless you tap **Send my spot**.
+- What was on your clipboard.
 - Your aUEC balance and CrimeStat. The game includes them in its data; `src/privacy.rs` removes them.
 - The game's telemetry passphrase.
 - Any other line of `Game.log`.
@@ -133,6 +164,7 @@ death lines. The site isn't told. To make the token useless there as well, remov
 - Events are kept for 1 year and status history for 30 days. Of the full game data, only the newest is kept.
 - **My profile** can delete all your telemetry. That doesn't include your blueprint list, which you can edit on My
   profile, or a death that another member's kill feed reported.
+- **Dangers and spots** are described above. **My profile** deletes them too.
 
 CIG's developer terms limit what may be done with telemetry. See "Before you agree" in the [README](README.md).
 

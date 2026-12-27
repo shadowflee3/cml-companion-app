@@ -7,6 +7,7 @@ use sc_telemetry_mock::{AfterFrames, MockServer};
 use tokio::task::JoinHandle;
 
 use super::*;
+use crate::here::Here;
 use crate::test_site::{Request, TestSite};
 use crate::{mock, time};
 
@@ -271,4 +272,40 @@ async fn nothing_is_sent_unless_sharing_is_on() {
     for flight in flights {
         flight.await.unwrap();
     }
+}
+
+/// Once for each danger, and only on the member's own game server.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tells_about_a_danger_on_the_own_game_server_once() {
+    let own = Here { server: Some("pub_use1b_mock_042".into()), ..Default::default() }.server_key();
+    let mut settings = sharing(300);
+    settings["dangers"] = json!([
+        { "id": "1", "what": "Pirates", "place": "Yela", "to": null, "by": "Tarn", "server": own },
+        { "id": "2", "what": "Pirates", "place": "Daymar", "to": null, "by": "Orla", "server": "other" },
+    ]);
+    let site = TestSite::start(settings).await;
+    let config = Config { site: site.address.clone(), token: Some("t".into()), ..Default::default() };
+    let control = Arc::<Control>::default();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let kept = told.clone();
+    let out: Sink = Arc::new(move |note| {
+        if let Note::Danger(danger) = note {
+            kept.lock().unwrap().push(danger.about());
+        }
+    });
+    let mut session = Session::new(&config, control.clone(), out);
+    session.read_settings().await;
+    assert!(told.lock().unwrap().is_empty(), "not in the game");
+    let (senders, receivers) = stream::channels();
+    senders.frames.send_replace(Some(in_flight()));
+    control.stage.enter(Live {
+        frames: receivers.frames,
+        status: receivers.status,
+        channel: receivers.channel,
+        actions: receivers.actions,
+        contract: receivers.contract,
+    });
+    session.read_settings().await;
+    session.read_settings().await;
+    assert_eq!(*told.lock().unwrap(), ["Yela. Tarn reported it."]);
 }

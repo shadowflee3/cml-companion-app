@@ -8,10 +8,11 @@
 //! What keeps the ship and the readings safe:
 //! - Every request for data needs the key from the member's own link, and must come from the page itself
 //!   (`Request::is_ours`). Another website that is open on this PC has neither.
-//! - The page can't load or send anything elsewhere (`page::POLICY`). No reading goes to CML.tools this way: org.rs only
-//!   sends the answer to a call for help.
+//! - The page can't load or send anything elsewhere (`page::POLICY`). What goes to CML.tools this way is in org.rs: the
+//!   answer to a call for help, a danger report, and "Send my spot". Each needs a tap of the member's.
 //! - A button press reaches the game through `Stage::press` and nowhere else: one press, one action. Nothing in the app
-//!   presses by itself, and the page only presses just after a real touch.
+//!   presses by itself, and the page only presses just after a real touch. The same goes for the one command that the app
+//!   types into the game's chat (chat/mod.rs).
 //! - Only the actions in actions.rs can be pressed, and only while the game offers them.
 
 mod actions;
@@ -25,12 +26,14 @@ use std::time::Duration;
 
 use sc_telemetry_client::stream::{ActionsReceiver, ChannelReceiver, ContractReceiver, FrameReceiver, StatusReceiver};
 use sc_telemetry_client::{trigger_game_action, ClientError, ConnectionStatus};
-use sc_telemetry_proto::v1::{game_event::GameEventType, TelemetryStreamResponse, TriggerGameActionStatus};
+use sc_telemetry_proto::v1::{game_event::GameEventType, GameState, TelemetryStreamResponse, TriggerGameActionStatus};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::time::{timeout_at, Instant};
 
+use crate::chat;
+use crate::here::Here;
 use crate::privacy::whole_frame;
 
 pub use http::serve;
@@ -103,6 +106,22 @@ impl Stage {
 
     fn live(&self) -> Option<Live> {
         self.live.borrow().clone()
+    }
+
+    /// Where the member is now. None without the game.
+    pub fn here(&self) -> Option<Here> {
+        self.live()?.frames.borrow().as_ref().map(Here::of)
+    }
+
+    /// Why a command can't be typed into the game now, if there is a reason. In a menu, Enter would press its button.
+    fn chat_problem(&self) -> Option<&'static str> {
+        let frame = self.live().and_then(|live| live.frames.borrow().clone());
+        match frame.and_then(|frame| frame.game) {
+            None => Some("not_connected"),
+            Some(game) if game.state() != GameState::InGame => Some("not_in_game"),
+            Some(game) if game.menu_open => Some("menu_open"),
+            Some(_) => None,
+        }
     }
 
     /// The connection, the newest frame and the actions that the game offers now.
@@ -214,6 +233,9 @@ impl Reading {
         let mut line = json!({ "game": self.game, "frame": self.frame, "contract": self.contract, "events": events });
         if before.is_none_or(|before| before.actions != self.actions) {
             line["actions"] = json!(self.actions);
+        }
+        if before.is_none() {
+            line["can_type"] = json!(chat::CAN_TYPE);
         }
         line.to_string() + "\n"
     }

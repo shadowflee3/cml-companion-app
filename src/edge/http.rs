@@ -15,6 +15,7 @@ use tokio::time::timeout;
 
 use super::org::Org;
 use super::{page, Listener, Reading, Stage};
+use crate::chat::{Chat, Spot};
 use crate::config::Config;
 
 /// Most connections at a time. A browser opens up to six for one screen.
@@ -31,10 +32,53 @@ const START_OF_HTTPS: u8 = 0x16;
 struct Desk {
     stage: Arc<Stage>,
     org: Org,
+    chat: Chat,
     key: String,
     port: u16,
     on_https: fn(),
     was_https_told: AtomicBool,
+}
+
+impl Desk {
+    /// The exact position of the member: `text` is the game's answer that they pasted, and without it the app asks the
+    /// game. The error is a word that the page has a text for (spot.js).
+    async fn spot(&self, text: Option<&str>) -> Result<Spot, &'static str> {
+        if let Some(text) = text {
+            return Spot::read(text).ok_or("not_a_spot");
+        }
+        match self.stage.chat_problem() {
+            Some(problem) => Err(problem),
+            None => self.chat.ask().await,
+        }
+    }
+
+    /// "Check where I am" gives the position to the page, and it stays on this PC. "Send my spot" sends it to CML.tools.
+    async fn answer_spot(&self, ask: &Value) -> Value {
+        if ask["what"] == "end" {
+            return json!({ "status": self.org.end_spot().await });
+        }
+        let spot = match self.spot(ask["text"].as_str()).await {
+            Ok(spot) => spot,
+            Err(problem) => return json!({ "status": problem }),
+        };
+        match ask["what"].as_str() {
+            Some("check") => json!({ "status": "ok", "x": spot.x, "y": spot.y, "z": spot.z }),
+            Some("send") => {
+                let here = self.stage.here().unwrap_or_default();
+                json!({ "status": self.org.send_spot(spot, &here).await })
+            }
+            _ => json!({ "status": "not_allowed" }),
+        }
+    }
+
+    async fn answer_danger(&self, ask: &Value) -> Value {
+        let status = if ask["end"].is_string() {
+            self.org.end_danger(&ask["end"]).await
+        } else {
+            self.org.report_danger(&ask["kind"], &self.stage.here().unwrap_or_default()).await
+        };
+        json!({ "status": status })
+    }
 }
 
 /// Serves the Edge screen until this is dropped. That also closes every connection. `on_https` is called once, when a
@@ -42,8 +86,15 @@ struct Desk {
 /// its own, and only the app can say what to do.
 pub async fn serve(listener: TcpListener, stage: Arc<Stage>, key: String, config: Config, on_https: fn()) {
     let port = listener.local_addr().map_or(super::PORT, |address| address.port());
-    let desk =
-        Arc::new(Desk { stage, org: Org::new(&config), key, port, on_https, was_https_told: AtomicBool::new(false) });
+    let desk = Arc::new(Desk {
+        stage,
+        org: Org::new(&config),
+        chat: Chat::default(),
+        key,
+        port,
+        on_https,
+        was_https_told: AtomicBool::new(false),
+    });
     accept_all(listener, move |socket| answer(socket, desk.clone())).await;
 }
 
@@ -191,7 +242,7 @@ async fn answer(mut socket: TcpStream, desk: Arc<Desk>) -> std::io::Result<()> {
     let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/live") => stream(&mut socket, &desk.stage).await,
-        ("GET", "/org") => send_json(&mut socket, "200 OK", &desk.org.news().await).await,
+        ("GET", "/org") => send_json(&mut socket, "200 OK", &desk.org.news(desk.stage.here()).await).await,
         ("POST", "/org") => send_json(&mut socket, "200 OK", &desk.org.answer_call(&body).await).await,
         ("POST", "/press") => {
             let action = body["action"].as_str().unwrap_or_default();
@@ -199,6 +250,8 @@ async fn answer(mut socket: TcpStream, desk: Arc<Desk>) -> std::io::Result<()> {
             let status = desk.stage.press(action, hold).await;
             send_json(&mut socket, "200 OK", &json!({ "status": status })).await
         }
+        ("POST", "/spot") => send_json(&mut socket, "200 OK", &desk.answer_spot(&body).await).await,
+        ("POST", "/danger") => send_json(&mut socket, "200 OK", &desk.answer_danger(&body).await).await,
         _ => send(&mut socket, "404 Not Found", "text/plain", "", "Not here.").await,
     }
 }

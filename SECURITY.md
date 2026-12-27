@@ -31,6 +31,9 @@ SDK](https://github.com/cig-oss/starcitizen-sdk/blob/main/SECURITY.md).
   policy lets it load and send nothing elsewhere. Text from the game and from the site is only ever put in as text. The
   page passes a press on only within a few seconds of a real touch, click or key. The app presses only what is on its
   own list (`src/edge/actions.rs`), one action at a time.
+- **Keys are pressed for one command only**, `/showlocation`, after a tap on the Edge screen (`src/chat/typing.rs`). The
+  text is fixed in the app; nothing from the page, the site or the game can change it. Before each key the app checks that
+  the window in front belongs to `StarCitizen.exe`.
 
 ## Known limits
 

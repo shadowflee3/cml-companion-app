@@ -146,6 +146,13 @@ impl Site {
         Ok((answer.status(), answer.json().await?))
     }
 
+    /// "Send my spot" and danger reports, and the end of each: one request for one tap. `endpoint` is `spot` or `danger`, and
+    /// `body` is made in edge/org.rs.
+    pub async fn send_tap(&self, endpoint: &str, body: &Value) -> Result<(StatusCode, Value), SiteError> {
+        let answer = self.send(self.client.post(self.url(endpoint)).json(body)).await?;
+        Ok((answer.status(), answer.json().await.unwrap_or_default()))
+    }
+
     /// Sends telemetry. This is the only function that does. Gives the HTTP status and the answer.
     pub async fn send_telemetry(&self, body: &Value) -> Result<(StatusCode, Value), SiteError> {
         let answer = self.send(self.client.post(self.url("ingest")).json(body)).await?;

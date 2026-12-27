@@ -38,6 +38,9 @@ tray, see [below](#on-linux).
 - **On Linux, also the list of your running programs and the folders where game launchers keep Star Citizen.** That is
   how it finds `Game.log`. Nothing of this is sent. `src/prefixes.rs` has the list of folders.
 
+- **The clipboard, for one moment:** only after you tap **Send my spot** or **Check where I am** on the Edge screen, for
+  the position that the game puts there.
+
 It doesn't read the game's memory or ask for your RSI password. It never does anything in the game by itself. The only
 way it can press something is a button that you touch on the Edge screen, described below. That is off until you turn it
 on.
@@ -59,6 +62,8 @@ game's data field by field.
 | Who killed whom, with the weapon, from `Game.log`. This includes other players' names | Only while sharing is on, and only if you also turn on the kill feed |
 | A request for your org's op, ships and people, for the Edge screen | Only if you turn on the Edge screen: every 5 to 15 seconds while its page is open |
 | "I'm on it" for a member who needs help, or that you can't make it | Only when you touch that button on the Edge screen |
+| A danger report: the kind, the place, where you are jumping to, and your game server | Only when you touch **Report danger** on the Edge screen |
+| Your exact position, with the place, your ship and your game server | Only when you touch **Send my spot** on the Edge screen |
 | A check for a new app version | 20 seconds after the app starts, then every 6 hours. Every 5 minutes after a failed check, or while an update waits |
 
 Your aUEC balance and CrimeStat never leave your PC. Neither does the game's telemetry passphrase.
@@ -123,6 +128,14 @@ What to know about it:
   the answer on.
 - **One touch is one action.** Nothing is pressed by itself, on a timer, or because of what happens in the game. CIG's
   terms ask for that too.
+- **Send my spot and Check where I am** type one command into the game's chat, on Windows only: `/showlocation`. The app
+  brings the game to the front and presses Enter, Ctrl+V and Enter. It checks before each key that the game is in front,
+  waits until you hold no key, and does nothing while a menu of the game is open. The game then copies your position to
+  the clipboard, in place of what was there. The first time, the page explains this before anything happens. You can also
+  type the command yourself and paste the answer into the page. `src/chat/typing.rs` is all of it.
+- **The way to someone** is worked out on this PC from their position and yours. On a planet or moon it is a direction, a
+  distance along the ground and how much higher or lower they are. In open space it is only a distance, in a straight
+  line. The sizes and the turning of the planets are measured by players, so expect it to be off by a few hundred metres.
 - **Nobody else can fly your ship.** Presses go from the page to this app to your game. They never go through cml.tools.
 - **Some actions are left out on purpose:** self destruct, eject, emergency exit and jettison. `src/edge/actions.rs` has
   the list of what may be pressed.
@@ -261,8 +274,9 @@ Start with these:
 | `src/priority.rs` | Lets the game and other programs go first |
 | `src/edge/mod.rs` | The Edge screen. `Stage::press` is the only function that presses something in the game |
 | `src/edge/actions.rs` | What may be pressed |
+| `src/chat/` | "Send my spot": types `/showlocation` into the game's chat and reads the answer. `typing.rs` is the only file that presses keys |
 | `src/edge/http.rs` | The small web server for that page, and who may use it |
-| `src/edge/org.rs` | Asks cml.tools for the op, ships and people that the page shows |
+| `src/edge/org.rs` | Asks cml.tools for the op, ships and people that the page shows, and sends your danger reports and your spot |
 | `src/edge/page/` | The page. `link.js` gets the readings and sends the touches; `readings.js` lists every reading |
 | `src/edge/page/drawn-ship.js` | The hologram: a drawing by Sokren (`sokren/`) with the ship's systems inside, or our own (`schematic.js`) |
 | `src/desktop/` | What the tray menu offers and does, for both systems |

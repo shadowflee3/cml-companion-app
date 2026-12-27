@@ -388,6 +388,20 @@ button.alarm { display: flex; justify-content: space-between; align-items: cente
 .me-parts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8em; }
 .me-parts > :last-child { grid-column: 1 / -1; }
 
+.danger { background: #4a1712; }
+.ends .ask { display: flex; }
+.ends .ask .key { min-height: 2.4em; }
+.call { flex-wrap: wrap; }
+.way { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .7em; }
+.way-arrow { width: 3.4em; height: 3.4em; flex: none; fill: var(--gold); }
+.way-words { flex: 1; min-width: 9em; display: grid; }
+.way .key { flex: none; min-height: 2.4em; background: var(--panel); }
+.way .answer { flex: 1 0 100%; }
+.steps { padding-left: 1.2em; display: grid; gap: .3em; }
+.paste { width: 100%; min-height: 2.6em; padding: 0 .6em; border: 2px solid var(--line); border-radius: .45em; }
+.paste { background: var(--back); color: inherit; font: inherit; }
+.key:disabled, .chip:disabled { opacity: .6; }
+
 /* ---- A window over the page, and the red edge after a hit ---- */
 
 dialog {

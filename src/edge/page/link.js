@@ -4,8 +4,13 @@
 const headers = () => ({ 'x-cml-key': location.hash.slice(1) });
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
-/** `app` is starting, on, closed, or wrong_key. The rest is the newest reading, or empty. */
-export const live = { app: 'starting', game: 'off', frame: null, contract: null, actions: new Set() };
+/**
+ * `app` is starting, on, closed, or wrong_key, and `visit` counts how often the page reached it. `can_type` says whether
+ * the app can type into the game's chat. The rest is the newest reading, or empty.
+ */
+export const live = {
+  app: 'starting', visit: 0, game: 'off', frame: null, contract: null, actions: new Set(), can_type: false,
+};
 
 const EMPTY = { game: 'off', frame: null, contract: null };
 
@@ -82,12 +87,30 @@ export async function answerCall(call) {
   return (await send('/org', { action, pids: call.pids, kind: call.kind })).ok === true;
 }
 
+/** The browser knows if somebody just touched the screen. So nothing on this page can do these by itself. */
+async function onTap(path, body) {
+  if (!navigator.userActivation?.isActive) return { status: 'no_touch' };
+  try {
+    return await send(path, body);
+  } catch {
+    return { status: 'no_answer' };
+  }
+}
+
+/**
+ * `send` sends your exact spot to cml.tools, `check` only gives it to this page, and `end` says that you are fine.
+ * `text` is the game's answer that you pasted. Without it, the app asks the game (src/chat).
+ */
+export const tapSpot = (what, text) => onTap('/spot', { what, text });
+export const reportDanger = (kind) => onTap('/danger', { kind });
+export const endDanger = (id) => onTap('/danger', { end: id });
+
 async function send(path, body) {
   const answer = await fetch(path, {
     method: 'POST',
     headers: { ...headers(), 'content-type': 'application/json' },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout?.(10000),
+    signal: AbortSignal.timeout?.(30000),
   });
   return answer.json();
 }

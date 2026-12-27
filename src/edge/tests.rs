@@ -130,6 +130,17 @@ async fn sharing(private_too: bool) -> TestSite {
     .await
 }
 
+/// A connection that only has these frames.
+fn showing(frames: FrameReceiver) -> Live {
+    Live {
+        frames,
+        status: watch::channel(ConnectionStatus::Connected).1,
+        channel: watch::channel(None).1,
+        actions: watch::channel(None).1,
+        contract: watch::channel(Default::default()).1,
+    }
+}
+
 /// A game that offers two actions.
 fn game() -> MockServerBuilder {
     MockServer::builder().actions([(GEAR, "movement"), (LIGHTS, "lights"), ("v_eject", "seat")])
@@ -158,7 +169,7 @@ async fn only_the_page_itself_gets_in() {
         ("no name", own.replacen("Host", "Ghost", 1), "403"),
     ];
     for (who, headers, status) in strangers {
-        for request in ["GET /live", "GET /org", "POST /org", "POST /press"] {
+        for request in ["GET /live", "GET /org", "POST /org", "POST /press", "POST /spot", "POST /danger"] {
             let answer = screen.ask_with(request, &headers, "{}").await;
             assert!(answer.starts_with(&format!("HTTP/1.1 {status}")), "{who}: {request}: {answer}");
         }
@@ -298,13 +309,7 @@ async fn the_page_gets_every_reading_of_the_game() {
 async fn the_page_hears_each_event_once() {
     let flight = mock::frames("TestPilot", 0);
     let (game, frames) = watch::channel(flight.iter().find(|frame| frame.events.is_some()).cloned());
-    let live = Live {
-        frames,
-        status: watch::channel(ConnectionStatus::Connected).1,
-        channel: watch::channel(None).1,
-        actions: watch::channel(None).1,
-        contract: watch::channel(Default::default()).1,
-    };
+    let live = showing(frames);
     let stage = Stage::default();
     let mut listener = Listener::new(&stage);
     stage.enter(live);
@@ -355,6 +360,120 @@ async fn an_answer_to_a_call_for_help_is_all_that_goes_to_the_site() {
     assert_eq!(screen.ask("POST /org", &call.to_string()).await, json!({ "ok": true }));
     let sent = screen.site.requests().pop().unwrap();
     assert_eq!(sent.body, json!({ "action": "claim", "pids": ["p1"], "kind": "rescue" }));
+}
+
+const SPOT: &str = "Coordinates: x:-18930612193.86 y:-2609992498.33 z:-232631.65";
+
+/// What the site got from one request of the page, apart from the app's own reading of the settings.
+async fn sent_for(screen: &Screen, path: &str, ask: Value) -> (String, Vec<Request>) {
+    let is_tap = |request: &Request| request.path.ends_with("/spot") || request.path.ends_with("/danger");
+    let before = screen.site.requests().into_iter().filter(is_tap).count();
+    let status = screen.ask(&format!("POST {path}"), &ask.to_string()).await["status"].as_str().unwrap().to_owned();
+    (status, screen.site.requests().into_iter().filter(is_tap).skip(before).collect())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_spot_goes_to_the_site_for_a_rescue_only() {
+    let (screen, _game) = Screen::on(sharing(false).await).await.with_game(game()).await;
+    let checked = screen.ask("POST /spot", &json!({ "what": "check", "text": SPOT }).to_string()).await;
+    assert_eq!(checked, json!({ "status": "ok", "x": -18930612193.86, "y": -2609992498.33, "z": -232631.65 }));
+    for (what, text, word) in [("check", SPOT, "ok"), ("send", "hello", "not_a_spot"), ("", SPOT, "not_allowed")] {
+        let (status, sent) = sent_for(&screen, "/spot", json!({ "what": what, "text": text })).await;
+        assert_eq!((status.as_str(), sent.len()), (word, 0), "{what} {text}");
+    }
+    let (status, sent) = sent_for(&screen, "/spot", json!({ "what": "send", "text": SPOT })).await;
+    assert_eq!((status.as_str(), sent.len()), ("ok", 1));
+    let body = &sent[0].body;
+    assert_eq!((sent[0].path.as_str(), sent[0].authorization.as_str()), ("/api/companion/spot", "bearer t"));
+    assert_eq!((&body["action"], &body["x"]), (&json!("send"), &json!(-18930612193.86)));
+    assert_eq!(body["server"], "pub_use1b_mock_042");
+    let (status, sent) = sent_for(&screen, "/spot", json!({ "what": "end" })).await;
+    assert_eq!((status.as_str(), &sent[0].body), ("ok", &json!({ "action": "end" })));
+}
+
+/// Without the game there is nothing to type into. On Linux the member types the command.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn types_nothing_without_the_game() {
+    let screen = Screen::on(sharing(false).await).await;
+    let ask = json!({ "what": "check" }).to_string();
+    assert_eq!(screen.ask("POST /spot", &ask).await["status"], "not_connected");
+    #[cfg(target_os = "linux")]
+    {
+        let (screen, _game) = screen.with_game(game()).await;
+        assert_eq!(screen.ask("POST /spot", &ask).await["status"], "by_hand");
+    }
+}
+
+#[test]
+fn types_nothing_into_a_menu() {
+    let stage = Stage::default();
+    let playing = mock::frames("TestPilot", 0).swap_remove(10);
+    for (state, menu_open, problem) in [
+        (GameState::InGame, false, None),
+        (GameState::InGame, true, Some("menu_open")),
+        (GameState::Loading, false, Some("not_in_game")),
+    ] {
+        let mut frame = playing.clone();
+        let game = frame.game.as_mut().unwrap();
+        (game.state, game.menu_open) = (state.into(), menu_open);
+        stage.enter(showing(watch::channel(Some(frame)).1));
+        assert_eq!(stage.chat_problem(), problem);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_danger_report_says_which_game_server() {
+    let screen = Screen::on(sharing(false).await).await;
+    let report = json!({ "kind": "pirates", "health": 12 });
+    let (status, sent) = sent_for(&screen, "/danger", report.clone()).await;
+    assert_eq!((status.as_str(), sent.len()), ("no_server", 0));
+    let (screen, _game) = screen.with_game(game()).await;
+    let (status, sent) = sent_for(&screen, "/danger", report).await;
+    assert_eq!(status, "ok");
+    let body = sent[0].body.as_object().unwrap();
+    assert_eq!((&body["kind"], &body["server"]), (&json!("pirates"), &json!("pub_use1b_mock_042")));
+    assert_eq!(body.keys().collect::<Vec<_>>(), ["action", "kind", "place", "server", "server_name", "to"]);
+    let (_, sent) = sent_for(&screen, "/danger", json!({ "end": "d1" })).await;
+    assert_eq!(sent[0].body, json!({ "action": "end", "id": "d1" }));
+}
+
+#[tokio::test]
+async fn says_what_the_site_thinks_of_a_tap() {
+    for (status, body, word) in [
+        ("409 Conflict", "{}", "too_many"),
+        ("404 Not Found", "", "site_too_old"),
+        ("401 Unauthorized", "{}", "not_paired"),
+        ("503 Service Unavailable", r#"{"error":"uploads_disabled"}"#, "uploads_off"),
+        ("503 Service Unavailable", "", "no_site"),
+    ] {
+        let site = TestSite::serve(Duration::ZERO, move |_| (status.to_owned(), body.into())).await;
+        let screen = Screen::on(site).await;
+        let answer = screen.ask("POST /spot", &json!({ "what": "send", "text": SPOT }).to_string()).await;
+        assert_eq!(answer["status"], word, "{status}");
+    }
+}
+
+/// The app knows its own game server, also when the member shares nothing with the site.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compares_dangers_and_spots_with_the_own_game_server() {
+    let own = crate::here::Here { server: Some("pub_use1b_mock_042".into()), ..Default::default() }.server_key();
+    let news = json!({
+        "ok": true, "key": "view-key",
+        "dangers": [{ "server": own, "here": null }, { "server": "other", "here": null }],
+        "help": [{ "spot": { "server": own } }, { "spot": { "server": null } }, { "spot": null }, {}],
+    })
+    .to_string();
+    let site = TestSite::serve(Duration::ZERO, move |_| ("200 OK".into(), news.clone().into())).await;
+    let screen = Screen::on(site).await;
+    let here_of = |news: &Value| [0, 1].map(|i| news["dangers"][i]["here"].clone());
+    assert_eq!(here_of(&screen.ask("GET /org", "").await), [Value::Null, Value::Null], "not in the game");
+    let (screen, _game) = screen.with_game(game()).await;
+    let news = screen.ask("GET /org", "").await;
+    assert_eq!(here_of(&news), [true, false]);
+    assert_eq!(
+        news["help"],
+        json!([{ "spot": { "server": own, "here": true } }, { "spot": { "server": null } }, { "spot": null }, {}])
+    );
 }
 
 const SIDE_KEY: &str = "/api/companion/side";
