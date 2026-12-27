@@ -1,6 +1,6 @@
-// RSI's own model of your ship from their Fan Kit, beside our schematic, and the panel where you load the kit from your
+// RSI's own model of your ship from their Fan Kit, beside our drawing, and the panel where you load the kit from your
 // PC (models.js). The kit's rules: the model stays as it is, with the community logo and RSI's notice at it, and it
-// isn't sold or passed on. So labels, colors and markers are only on our schematic.
+// isn't sold or passed on. So labels, colors and markers are only on our drawing.
 import { h } from './dom.js';
 import { broken, stage } from './hologram.js';
 import { load, match, modelFor, models, nameOf, readKept, removeAll, shapeOf, turnModel } from './models.js';
@@ -15,7 +15,7 @@ const NOTICE =
 
 let model = null;
 
-/** Null when there is no model for this ship. `turntable` is the one of our schematic, so both turn together. */
+/** Null when there is no model for this ship. `turntable` is the one of our drawing, so both turn together. */
 export function realShip(layout, turntable) {
   readKept();
   const found = modelFor(layout);
@@ -84,7 +84,7 @@ function list(layout) {
   return h(
     'div',
     null,
-    h('h3', null, isHere ? count : `${count}. None of them is the ${layout.name}, so it keeps the schematic.`),
+    h('h3', null, isHere ? count : `${count}. None of them is the ${layout.name}, so you only see the blue drawing.`),
     rows(...items.map((item) => row(nameOf(item.file), how[match(item, layout)] ?? ' ', 'good'))),
     chip('Remove all models', removeAll),
   );

@@ -62,6 +62,12 @@ pub fn link(key: &str) -> String {
     format!("http://127.0.0.1:{PORT}/#{key}")
 }
 
+/// What goes into iCUE's iFrame widget. iCUE's URL widget can't show the page: it wants https.
+#[cfg(any(windows, all(test, feature = "mock")))]
+pub fn icue_code(key: &str) -> String {
+    format!(r#"<iframe src="{}" width="100%" height="100%" frameborder="0"></iframe>"#, link(key))
+}
+
 /// Opens the door for the page: on this PC only.
 pub async fn listen() -> Result<TcpListener, String> {
     TcpListener::bind((Ipv4Addr::LOCALHOST, PORT))

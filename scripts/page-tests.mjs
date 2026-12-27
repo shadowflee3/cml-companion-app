@@ -15,7 +15,10 @@ const { hitBetween, hitText, alongScale, landingOf, lagOf, touchdown, watch, NOT
 const { CONTROLS, GROUPS, groupsFor, isOffered, quickFor } = await page('controls.js');
 const { misfit, readModel, readZip, turn, upright } = await page('model.js');
 const { LEFT_OUT, READINGS } = await page('readings.js');
-const { PARTS, drawShip } = await page('schematic.js');
+const { partNumber } = await page('components.js');
+const { drawingOf, shapeOf } = await page('drawing.js');
+const { drawShip } = await page('drawn-ship.js');
+const { drawSchematic } = await page('schematic.js');
 const { unpack } = await page('ships.js');
 const { clock, metres, until } = await page('frame.js');
 
@@ -130,21 +133,62 @@ test('writes numbers the short way', () => {
 
 // ---- The hologram ----
 
-test('every ship can be drawn', () => {
-  const ships = JSON.parse(file('src/edge/page/ships.json')).map(unpack);
+const ships = JSON.parse(file('src/edge/page/ships.json')).map((ship) => ({
+  ...unpack(ship),
+  class_name: ship.classes[0],
+}));
+
+/** How far outside its ship a spot may be, as a share of the size of the ship. */
+function checkShip(layout, { hull, parts, spots, half }, outside) {
+  for (const list of [hull.triangles, hull.lines, parts.triangles, parts.lines]) {
+    assert.ok(list.length % 7 === 0 && list.every(Number.isFinite), layout.name);
+  }
+  assert.ok(hull.triangles.length > 0, `${layout.name} has no hull`);
+  assert.ok(spots.length > 0, `${layout.name} has no parts`);
+  for (const { kind, place } of spots) {
+    const isNear = place.every((value, k) => Math.abs(value) <= half[k] * (1 + outside) + outside / 3);
+    assert.ok(isNear, `${layout.name}: ${kind} is far outside at ${place}`);
+  }
+}
+
+test('every ship has our schematic', () => {
   assert.ok(ships.length > 250);
-  for (const layout of ships) {
+  for (const layout of ships) checkShip(layout, drawSchematic(layout), 0.6);
+});
+
+test('most ships have a drawing of their own shape, with every system inside', () => {
+  const drawn = ships.filter(({ class_name }) => drawingOf(class_name));
+  assert.ok(drawn.length >= 240, `only ${drawn.length}`);
+  for (const layout of drawn) {
     const drawing = drawShip(layout);
-    for (const name of ['hull', ...PARTS]) {
-      const { triangles = [], lines = [] } = (name === 'hull' ? drawing.hull : drawing.parts[name]) ?? {};
-      assert.ok([...triangles, ...lines].every(Number.isFinite), `${layout.name}: ${name}`);
-    }
-    assert.ok(drawing.spots.length > 0, `${layout.name} has no parts`);
-    for (const { place } of drawing.spots) {
-      const isInside = place.every((value, k) => Math.abs(value) <= drawing.half[k] * 1.6 + 0.2);
-      assert.ok(isInside, `${layout.name}: a part is far outside at ${place}`);
+    checkShip(layout, drawing, 0.02);
+    const systems = new Set(drawing.spots.map((spot) => spot.system));
+    for (const { system, kind } of layout.parts) {
+      if (system !== 'cargo' && kind !== 'mav') assert.ok(systems.has(system), `${layout.name} has no ${system}`);
     }
   }
+});
+
+test('a special edition has the shape of its ship, and a ship without a drawing has none', () => {
+  assert.equal(drawingOf('ARGO_MOLE_BTALA'), drawingOf('ARGO_MOLE'));
+  assert.equal(drawingOf('DRAK_Golem_OX_New'), drawingOf('DRAK_Golem_OX'));
+  assert.notEqual(drawingOf('DRAK_Golem_OX'), drawingOf('DRAK_Golem'));
+  for (const name of ['', 'DRAK', 'TMBL_Cyclone', 'GRIN_ROC']) assert.equal(drawingOf(name), null, name);
+});
+
+test('lights up the guns and engines that are in a drawing', () => {
+  const { weapons, hull, engines } = shapeOf(drawingOf('ARGO_MOLE'));
+  const partsOf = (list) => new Set(list.filter((_, i) => i % 7 === 6));
+  assert.deepEqual([...partsOf(weapons.triangles)], [partNumber('weapons')]);
+  assert.ok(!partsOf(hull.triangles).has(partNumber('weapons')));
+  assert.equal(engines.length, 4);
+});
+
+test('Sokren’s drawings keep their licence', () => {
+  for (const name of ['holo-data.js', 'holo-mesh.js']) {
+    assert.match(String(file(`src/edge/page/sokren/${name}`)), /^\/\/ SPDX-License-Identifier: MPL-2\.0\n/);
+  }
+  assert.match(String(file('licenses/MPL-2.0.txt')), /Copyright \(c\) 2026 Sokren/);
 });
 
 // ---- Models from the Fan Kit. The ship in these tests is made up. ----

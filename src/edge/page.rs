@@ -1,5 +1,6 @@
 //! The files of the page. They are part of the app, so the page needs no other computer: it works without internet, and
-//! nobody can change it on its way here. src/edge/page has them as they are; nothing is built or packed.
+//! nobody can change it on its way here. src/edge/page has them as they are; nothing is built or packed. The drawings in
+//! src/edge/page/sokren have a licence of their own, the MPL 2.0.
 
 /// What the page may do, for the browser to enforce: only files and data of this app, and no code in the page itself.
 /// `blob:` is the logo from a kit that the member picked on their own PC (models.js).
@@ -39,8 +40,11 @@ files! {
     "/ships.json" JSON "ships.json"
     "/app.js" SCRIPT "app.js"
     "/buttons.js" SCRIPT "buttons.js"
+    "/components.js" SCRIPT "components.js"
     "/controls.js" SCRIPT "controls.js"
     "/dom.js" SCRIPT "dom.js"
+    "/drawing.js" SCRIPT "drawing.js"
+    "/drawn-ship.js" SCRIPT "drawn-ship.js"
     "/engineering.js" SCRIPT "engineering.js"
     "/figures.js" SCRIPT "figures.js"
     "/flight.js" SCRIPT "flight.js"
@@ -57,9 +61,12 @@ files! {
     "/plain.js" SCRIPT "plain.js"
     "/readings.js" SCRIPT "readings.js"
     "/real-ship.js" SCRIPT "real-ship.js"
+    "/room.js" SCRIPT "room.js"
     "/schematic.js" SCRIPT "schematic.js"
     "/ships.js" SCRIPT "ships.js"
     "/signals.js" SCRIPT "signals.js"
+    "/sokren/holo-data.js" SCRIPT "sokren/holo-data.js"
+    "/sokren/holo-mesh.js" SCRIPT "sokren/holo-mesh.js"
     "/systems.js" SCRIPT "systems.js"
     "/ui.js" SCRIPT "ui.js"
     "/you.js" SCRIPT "you.js"

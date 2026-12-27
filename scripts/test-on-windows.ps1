@@ -260,7 +260,12 @@ try {
     # WM_COMMAND with Yes
     [void] [Native.Win]::PostMessageW($question, 0x0111, [IntPtr] 6, [IntPtr]::Zero)
     [void] (Wait-For { (Get-Config).edge_page } 'it is remembered')
-    $link = Wait-For { $text = Get-Clipboard -Raw; if ($text -like 'http://127.0.0.1:*') { $text } } 'the link is copied'
+    $code = Wait-For { $text = Get-Clipboard -Raw; if ($text -like '<iframe *') { $text } } 'the code for iCUE is copied'
+    [void] (Use-Menu 'Copy link for a browser')
+    $link = Wait-For { $text = Get-Clipboard -Raw; if ($text -like 'http://127.0.0.1:*') { $text } } 'the link can be copied'
+    Assert ($code.Contains("src=`"$link`"")) 'both open the same page'
+    [void] (Use-Menu 'Copy code for iCUE')
+    [void] (Wait-For { (Get-Clipboard -Raw) -eq $code } 'the code can be copied again')
     Assert ($link -match '^http://127\.0\.0\.1:29470/#[0-9a-f]{64}$') 'the link has a long key'
     $edge, $key = $link -split '#'
     $page = Wait-For { Invoke-WebRequest $edge -ErrorAction SilentlyContinue } 'the page opens'

@@ -237,7 +237,7 @@ async fn start_edge(config: &Config, stage: &Arc<Stage>) -> Result<tokio::task::
     let listener = edge::listen().await?;
     println!("Edge screen, on this PC only: {}", edge::link(&key));
     let mut task = tokio::task::JoinSet::new();
-    task.spawn(edge::serve(listener, stage.clone(), key, config.clone()));
+    task.spawn(edge::serve(listener, stage.clone(), key, config.clone(), || println!("The Edge screen has no https.")));
     Ok(task)
 }
 

@@ -4,7 +4,7 @@ use windows_sys::Win32::Foundation::HWND;
 
 use super::win32::{ask, copy_to_clipboard, tell};
 use super::{icon, with_ui};
-use crate::desktop::edge_screen::{self, QUESTION, TITLE};
+use crate::desktop::edge_screen::{self, QUESTION};
 use crate::{config, edge};
 
 /// Starts to serve the page if the member turned it on.
@@ -39,15 +39,30 @@ pub fn toggle(window: HWND) {
         return;
     }
     start_if_on();
-    copy_link(window);
+    copy_code(window);
+}
+
+/// For iCUE, which shows this page in its iFrame widget.
+pub fn copy_code(window: HWND) {
+    let text =
+        "In iCUE, add an iFrame widget to your Edge and paste it there. The URL widget can't show this page. For \
+        the buttons, set Game Telemetry Actions to Yes in the game options.";
+    copy(window, edge::icue_code, "Code for iCUE copied", text);
 }
 
 pub fn copy_link(window: HWND) {
+    copy(
+        window,
+        edge::link,
+        "Link copied",
+        "Open it in a browser on this PC. For iCUE, choose Copy code for iCUE instead.",
+    );
+}
+
+fn copy(window: HWND, make: fn(&str) -> String, title: &str, text: &str) {
     let Some(key) = config::load().edge_key else { return };
-    if copy_to_clipboard(window, &edge::link(&key)) {
-        let text = "Paste it in iCUE as the address of your Edge widget, or open it in a browser on this PC. For the \
-            buttons, set Game Telemetry Actions to Yes in the game options.";
-        icon::balloon(&format!("{TITLE} link copied"), text);
+    if copy_to_clipboard(window, &make(&key)) {
+        icon::balloon(title, text);
     } else {
         tell(window, "Another program is using the clipboard. Try again.");
     }

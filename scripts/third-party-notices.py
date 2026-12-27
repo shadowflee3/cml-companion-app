@@ -30,6 +30,11 @@ The page of the Edge screen uses the font Atkinson Hyperlegible Next (SIL Open F
 licenses/ATKINSON-HYPERLEGIBLE-NEXT.txt. Its list of ships, src/edge/page/ships.json, has facts from the Star Citizen Wiki
 (https://api.star-citizen.wiki, content under CC BY-SA 4.0), which scripts/ship-list.py put in a shorter form. That file is
 under CC BY-SA 4.0 too, and not under this project's MIT licence.
+The ship drawings of the Edge screen, src/edge/page/sokren, are by Sokren, from SC Telemetry Deck
+(https://github.com/Sokren/sc-telemetry-deck). They are under the Mozilla Public License 2.0, in licenses/MPL-2.0.txt, and
+not under this project's MIT licence. That folder in this project's repository has their source, with one small change that
+holo-mesh.js names at its top. They are fan-made, by eye from pictures of the ships, without any file of the game. The designs
+of the ships belong to Cloud Imperium.
 """
 
 

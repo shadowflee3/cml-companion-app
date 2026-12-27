@@ -1,6 +1,6 @@
-// Draws our schematic of a ship (schematic.js) as a hologram, with WebGL and nothing else: it runs beside the game, so
+// Draws a ship (drawn-ship.js) as a hologram, with WebGL and nothing else: it runs beside the game, so
 // there is no library, there are no picture files, and it only draws when something changed.
-import { PARTS } from './schematic.js';
+import { PARTS } from './components.js';
 
 const COUNT = PARTS.length;
 
@@ -270,7 +270,7 @@ export class HologramDrawing {
     // First the lines at the back of the hull, very weak.
     this.#cover(hull, colors);
     gl.depthFunc(gl.GREATER);
-    this.#line(hullLines, { colors, strength: 0.09, width: 0.7 });
+    this.#line(hullLines, { colors, glow, strength: 0.09, width: 0.7 });
     gl.depthFunc(gl.LEQUAL);
     // Then what is inside, as if the hull weren't there.
     gl.depthMask(true);
@@ -281,7 +281,7 @@ export class HologramDrawing {
     gl.clear(gl.DEPTH_BUFFER_BIT);
     this.#cover(hull, colors);
     this.#skin(hull, { colors, isGlass: true });
-    this.#line(hullLines, { colors, strength: 0.5, width: 0.9 });
+    this.#line(hullLines, { colors, glow, strength: 0.5, width: 0.9 });
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.disable(gl.DEPTH_TEST);
     this.#drawShields(shields);

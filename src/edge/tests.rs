@@ -1,5 +1,6 @@
 //! The Edge screen's server, with the game stand-in from CIG's SDK and a stand-in for CML.tools.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use sc_telemetry_client::Passphrase;
@@ -33,7 +34,7 @@ impl Screen {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let mut tasks = JoinSet::new();
-        tasks.spawn(serve(listener, stage.clone(), KEY.into(), config(&site)));
+        tasks.spawn(serve(listener, stage.clone(), KEY.into(), config(&site), || {}));
         Screen { port, stage, tasks, site }
     }
 
@@ -171,9 +172,52 @@ async fn only_the_page_itself_gets_in() {
 async fn too_much_is_not_an_answer() {
     let screen = Screen::on(sharing(false).await).await;
     let long = format!("{}x: {}\r\n", screen.headers(), "x".repeat(20_000));
-    assert_eq!(screen.ask_with("GET /", &long, "").await, "");
-    assert_eq!(screen.ask_with("POST /press", &screen.headers(), &"x".repeat(20_000)).await, "");
+    let long_body = "x".repeat(20_000);
+    for answer in
+        [screen.ask_with("GET /", &long, "").await, screen.ask_with("POST /press", &screen.headers(), &long_body).await]
+    {
+        assert!(answer.is_empty() || answer.starts_with("HTTP/1.1 400"), "{answer}");
+    }
     assert!(screen.ask_with("GET /", &screen.headers(), "").await.starts_with("HTTP/1.1 200"));
+
+    let mut socket = TcpStream::connect(("127.0.0.1", screen.port)).await.unwrap();
+    socket.write_all(b"hello\r\n\r\n").await.unwrap();
+    let mut answer = String::new();
+    socket.read_to_string(&mut answer).await.unwrap();
+    assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+}
+
+/// How often a screen of `says_once_that_there_is_no_https` was asked for https.
+static HTTPS: AtomicUsize = AtomicUsize::new(0);
+
+#[tokio::test]
+async fn says_once_that_there_is_no_https() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let site = sharing(false).await;
+    let mut tasks = JoinSet::new();
+    let count = || {
+        HTTPS.fetch_add(1, Ordering::Relaxed);
+    };
+    tasks.spawn(serve(listener, Arc::default(), KEY.into(), config(&site), count));
+    for _ in 0..3 {
+        let mut socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        // How a browser starts with https.
+        socket.write_all(&[0x16, 3, 1, 2, 0, 1, 0, 1, 0xfc]).await.unwrap();
+        let mut answer = Vec::new();
+        let _ =
+            tokio::time::timeout(Duration::from_secs(2), socket.read_to_end(&mut answer)).await.expect("no waiting");
+        assert!(answer.is_empty());
+    }
+    // A browser may also open a connection that it doesn't use.
+    drop(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
+    assert_eq!(HTTPS.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn icue_gets_a_frame() {
+    let code = icue_code("abc");
+    assert!(code.starts_with("<iframe src=\"http://127.0.0.1:29470/#abc\" "), "{code}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

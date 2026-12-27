@@ -10,6 +10,10 @@
 - **It is off after this update, also if you used it before**, because it shows more now. Tick **Edge screen on this
   PC** in the tray menu to say yes. Your link stays the same.
 - While it is off, nothing listens and nothing is prepared for it.
+- **For iCUE the tray menu now copies the code for an iFrame widget.** iCUE's URL widget can't show the page, because it
+  asks for https. The app now says so when that happens.
+- The hologram has the shape of your ship for 240 ships, from the drawings that Sokren made by hand for
+  [SC Telemetry Deck](https://github.com/Sokren/sc-telemetry-deck) (MPL 2.0). The others keep our own simpler drawing.
 
 ## 0.7.0 (December 26, 2026)
 

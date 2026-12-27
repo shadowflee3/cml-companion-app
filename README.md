@@ -102,9 +102,12 @@ your body, your contract, and whether lag comes from your PC or from the server.
 gear, lights, doors, power, quantum jump and so on. And it shows your org's op and who needs help.
 
 1. Right-click the tray icon and tick **Edge screen on this PC**. The app says what the page shows and asks if you want
-   it. After your yes it copies a link.
-2. In iCUE, add a widget that shows a web page to your screen, and paste the link. A browser on the same PC works too.
-   There is no iCUE for Linux, so use a browser window on the touch screen there.
+   it. After your yes it copies a line of code for iCUE. (On Linux it shows a link.)
+2. In iCUE, add an **iFrame** widget to your screen and paste the code. The URL widget can't show this page: it asks for
+   a secure (https) page and ends with an error such as `ERR_CONNECTION_CLOSED`. The page never leaves your PC, so it has
+   no https.
+   To use a browser on the same PC instead, choose **Copy link for a browser** in the tray menu. There is no iCUE for
+   Linux, so use a browser window on the touch screen there.
 3. For the buttons, set **Game Telemetry Actions** to **Yes** in Star Citizen, on the page with the other telemetry
    options. It is off by default.
 
@@ -125,8 +128,12 @@ What to know about it:
   the list of what may be pressed.
 - **Power can be switched on and off, not moved.** The game has no action yet that moves power between weapons, engines
   and shields.
-- **The see-through ship is a drawing of our own**, made from facts: its size, engines, guns and parts. It isn't the
-  ship's real shape. If you have RSI's official [Fan Kit](https://robertsspaceindustries.com/en/fankit), you can load
+- **The see-through ship is a fan-made drawing**, by [Sokren](https://github.com/Sokren/sc-telemetry-deck), who drew the
+  ships by hand from pictures of them. No file of the game is in it, and the designs of the ships belong to Cloud
+  Imperium. The engines and guns are part of the drawing. Where the other systems sit inside is our estimate.
+- **About 40 vehicles and ships have no such drawing yet.** They get a simpler one of our own, made from facts: size,
+  engines, guns and parts. It isn't the ship's real shape.
+- **RSI's own models:** if you have the official [Fan Kit](https://robertsspaceindustries.com/en/fankit), you can load
   the ship models from it. They stay in your browser.
 
 Untick **Edge screen on this PC** to close it. Every open page then stops at once.
@@ -257,6 +264,7 @@ Start with these:
 | `src/edge/http.rs` | The small web server for that page, and who may use it |
 | `src/edge/org.rs` | Asks cml.tools for the op, ships and people that the page shows |
 | `src/edge/page/` | The page. `link.js` gets the readings and sends the touches; `readings.js` lists every reading |
+| `src/edge/page/drawn-ship.js` | The hologram: a drawing by Sokren (`sokren/`) with the ship's systems inside, or our own (`schematic.js`) |
 | `src/desktop/` | What the tray menu offers and does, for both systems |
 | `src/tray/` | Windows: the tray icon and the two windows |
 | `src/linux/` | Linux: the tray icon, the page in the browser, installing and starting at sign-in |
@@ -291,5 +299,6 @@ it publicly.
 
 The code in this repository is under the [MIT licence](LICENSE). CIG's SDK, which the app is built with, has its own
 licence: the [Star Citizen Developer Terms](licenses/STAR-CITIZEN-DEVELOPER-TERMS.txt). It allows free, non-commercial
-Star Citizen projects only, so that limit also covers the built app. Other packages are listed in
+Star Citizen projects only, so that limit also covers the built app. Sokren's ship drawings in `src/edge/page/sokren/` are
+under the [Mozilla Public License 2.0](licenses/MPL-2.0.txt). Other packages are listed in
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

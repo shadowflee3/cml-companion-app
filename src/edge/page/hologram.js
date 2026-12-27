@@ -1,9 +1,10 @@
 // The hologram on the screen: one finger turns the ship, two fingers zoom and move it, and a tap picks a system. It
 // draws only when something changed and stands still when nothing does, so it takes nothing from the game.
+import { PARTS } from './components.js';
 import { h } from './dom.js';
+import { drawShip } from './drawn-ship.js';
 import { isLit, lamp, ship } from './frame.js';
 import { HologramDrawing } from './gl.js';
-import { PARTS, drawShip } from './schematic.js';
 import { systemsOf } from './systems.js';
 import { update } from './ui.js';
 
@@ -67,6 +68,7 @@ export class Turntable {
 const COLORS = {
   good: [0.5, 0.82, 0.52], off: [0.42, 0.46, 0.52], minor: [1, 0.68, 0.26], major: [1, 0.38, 0.3],
   unknown: [0.5, 0.58, 0.66], picked: [0.98, 0.98, 0.94], cargo: [0.42, 0.5, 0.58],
+  glass: [0.86, 0.94, 1],
 };
 function hullColor(hull) {
   if (hull === null || hull >= 0.6) return [0.5, 0.75, 1];
@@ -76,13 +78,15 @@ function hullColor(hull) {
 /** A color and a brightness for each of PARTS. `isDark` is the dark half of a flashing light. */
 function lookOf({ systems, hull, isHit, picked, shields }, isDark) {
   const colorOf = (part) => {
-    if (part === 'hull') return isHit ? COLORS.major : hullColor(hull);
+    if (part === 'hull' || part === 'detail') return isHit ? COLORS.major : hullColor(hull);
+    if (part === 'glass') return COLORS.glass;
     if (part === 'cargo') return COLORS.cargo;
     const state = systems.find((system) => system.name === part)?.state ?? 'unknown';
     return picked === part && (state === 'good' || state === 'unknown') ? COLORS.picked : COLORS[state];
   };
   const glowOf = (part) => {
-    if (part === 'hull') return 1;
+    if (part === 'hull' || part === 'glass') return 1;
+    if (part === 'detail') return 0.45;
     if (part === 'cargo') return 0.35;
     const { state = 'unknown', isFlashing } = systems.find((system) => system.name === part) ?? {};
     const isWeak = state === 'off' || state === 'unknown';
@@ -108,6 +112,8 @@ const TAP_MOVES = 9;
 /** How far from a part a tap may be, in pixels. */
 const TAP_REACH = 46;
 const FLASH_MS = 450;
+/** Half the height of a ship that just fits, where 1 is half its longest way across. */
+const TALL = 0.55;
 
 class Stage {
   #canvas;
@@ -167,7 +173,9 @@ class Stage {
     if (!width || !height || !this.#state) return;
     if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
     const free = canvas.clientWidth - (room?.() ?? 0);
-    this.#fit = turntable ? clamp(free / canvas.clientHeight / 1.5, 0.5, 1) : 1;
+    // A ship with tall wings is higher than it is long.
+    const isTall = Math.min(1, TALL / (this.#state.ship.half?.[1] ?? 0));
+    this.#fit = turntable ? clamp(free / canvas.clientHeight / 1.5, 0.5, 1) * isTall : 1;
     const place = turntable?.now ?? from;
     const look = this.#state.look && lookOf(this.#state.look, this.#isDark);
     this.#drawing.draw({ ...place, zoom: place.zoom * this.#fit }, look);
@@ -290,8 +298,8 @@ export function broken() {
 }
 
 const drawings = new WeakMap();
-/** Our schematic of a ship, made once. */
-export function schematic(layout) {
+/** The drawing of a ship, made once. */
+export function drawingFor(layout) {
   if (!drawings.has(layout)) drawings.set(layout, drawShip(layout));
   return drawings.get(layout);
 }
@@ -312,5 +320,5 @@ export function smallHologram(layout, frame) {
     picked: null,
     shields: [],
   };
-  return small.describe({ ship: schematic(layout), look }, { class: 'small-hologram', 'aria-hidden': 'true' });
+  return small.describe({ ship: drawingFor(layout), look }, { class: 'small-hologram', 'aria-hidden': 'true' });
 }

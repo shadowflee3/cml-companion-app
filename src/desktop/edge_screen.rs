@@ -26,13 +26,25 @@ pub fn start(runtime: &Handle, stage: &Arc<Stage>) -> Option<JoinHandle<()>> {
     let stage = stage.clone();
     Some(runtime.spawn(async move {
         match edge::listen().await {
-            Ok(listener) => edge::serve(listener, stage, key, config).await,
+            Ok(listener) => edge::serve(listener, stage, key, config, say_no_https).await,
             Err(problem) => {
                 shared().tell(TITLE, &problem);
                 changed();
             }
         }
     }))
+}
+
+/// A widget or browser that wants https shows an error page, and nothing on it says why.
+fn say_no_https() {
+    #[cfg(windows)]
+    let text =
+        "The widget in iCUE is a URL widget, which can't show this page. Add an iFrame widget instead, choose Copy \
+        code for iCUE in this menu, and paste it there.";
+    #[cfg(target_os = "linux")]
+    let text = "The address must start with http, not https. Copy the link again from this menu.";
+    shared().tell(TITLE, text);
+    changed();
 }
 
 /// Notes the member's yes. The link stays the same as before, so it doesn't have to be pasted again.

@@ -83,7 +83,9 @@ export function obstacle() {
     return {
       say: 'This link doesn’t fit any more. Copy a new one from the app’s tray menu.',
       tap: 'this link doesn’t fit any more.',
-      more: 'Right-click the CML Companion icon next to the clock, choose Copy Edge screen link, and paste it in iCUE.',
+      more:
+        'Right-click the CML Companion icon next to the clock, and copy the Edge screen again: the code for iCUE’s ' +
+        'iFrame widget, or the link for a browser.',
     };
   }
   if (app !== 'on') {

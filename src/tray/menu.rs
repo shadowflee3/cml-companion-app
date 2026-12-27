@@ -77,6 +77,7 @@ fn run(action: Action, window: HWND) {
         }
         Action::ToggleAutoUpdate => updates::toggle_automatic(window),
         Action::ToggleEdgeScreen => edge_screen::toggle(window),
+        Action::EdgeCode => edge_screen::copy_code(window),
         Action::EdgeLink => edge_screen::copy_link(window),
         Action::ForgetPassphrase => {
             secret::forget();

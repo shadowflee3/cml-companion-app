@@ -139,7 +139,7 @@ impl Inside {
 }
 
 async fn answer(mut socket: TcpStream, port: u16, inside: Arc<Inside>) -> std::io::Result<()> {
-    let Some(mut request) = Request::arrive(&mut socket).await else {
+    let Ok(mut request) = Request::arrive(&mut socket).await else {
         return Ok(());
     };
     if !request.is_for_this_pc(port) {
