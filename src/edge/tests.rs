@@ -273,15 +273,19 @@ async fn every_file_of_the_page_comes_from_the_app() {
         let head = String::from_utf8_lossy(&answer[..answer.len() - file.bytes.len()]).into_owned();
         assert!(head.starts_with("HTTP/1.1 200 OK") && head.contains(file.kind), "{path}: {head}");
         assert!(head.contains("default-src 'none'"), "{path}: {head}");
-        texts += std::str::from_utf8(file.bytes).unwrap_or_default();
+        let text = std::str::from_utf8(file.bytes).unwrap_or_default();
+        // Each file that another one asks for is there, and none is asked for elsewhere.
+        let folder = &path[..path.rfind('/').unwrap() + 1];
+        for (start, here) in [("from './", folder), ("from '../", "/")] {
+            for (i, _) in text.match_indices(start) {
+                let name = text[i + start.len()..].split('\'').next().unwrap();
+                assert!(page::file(&format!("{here}{name}")).is_some(), "{path}: {name}");
+            }
+        }
+        texts += text;
     }
     assert!(screen.site.requests().is_empty());
 
-    // Each file that another one asks for is there, and none is asked for elsewhere.
-    for (i, _) in texts.match_indices("from './") {
-        let name = texts[i + "from './".len()..].split('\'').next().unwrap();
-        assert!(page::file(&format!("/{name}")).is_some(), "{name}");
-    }
     let svg = "http://www.w3.org/2000/svg";
     let texts = texts.replace(svg, "");
     assert!(!texts.contains("https://") && !texts.contains("http://"), "an address outside this PC");

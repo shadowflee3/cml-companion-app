@@ -14,6 +14,10 @@
   asks for https. The app now says so when that happens.
 - The hologram has the shape of your ship for 240 ships, from the drawings that Sokren made by hand for
   [SC Telemetry Deck](https://github.com/Sokren/sc-telemetry-deck) (MPL 2.0). The others keep our own simpler drawing.
+- New on the Edge screen: **Map**, a star map of Stanton, Pyro and Nyx with your own ship on it. Pick where you want to go
+  and choose one of three ways: the fastest, one that comes in from the side to avoid pirates, or one around reported
+  danger. Then the map takes you there jump by jump, and goes on by itself when you arrive. You still pick each place in
+  the game's own star map, because the game takes no destination from an app.
 - New on the Edge screen: **Report danger**. Members on your game server get a warning about an interdiction, pirates or
   another danger, for an hour. The app shows it as a message too, also without an Edge screen.
 - New on the Edge screen: **Send my spot**, for when you need a rescue. Who comes to help gets your exact position, and

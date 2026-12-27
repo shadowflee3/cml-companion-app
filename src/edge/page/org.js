@@ -17,6 +17,8 @@ import { obstacle, you } from './you.js';
  * `clock` how far this PC's clock is ahead of the site's.
  */
 const state = { news: null, message: 'Loading…', at: 0, answering: null, seen: new Set(), clock: 0 };
+/** What cml.tools said last, or null. */
+export const orgNews = () => state.news;
 /** News older than this isn't shown any more. */
 const TOO_OLD_MS = 60000;
 

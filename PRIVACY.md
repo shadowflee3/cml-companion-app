@@ -90,8 +90,8 @@ screen on this PC** in the tray menu and say yes. While it is off, nothing liste
   it**, **Report danger** and **Send my spot**, because their use is that the others see it.
 - **The org's op, ships and people** are what you may see on cml.tools. The app asks for them with a key of its own,
   which can only look and answer a call for help. You can turn this off on **My profile**.
-- **Your choices on the page** stay in the browser that shows it: the buttons in **Quick**, the last tab and your last
-  ship. So do ship models that you load from RSI's Fan Kit.
+- **Your choices on the page** stay in the browser that shows it: the buttons in **Quick**, the last tab, your last
+  ship, and on the map the places you picked last, your quantum drive and your route. So do ship models that you load from RSI's Fan Kit.
 
 ## Danger reports, only when you touch the button
 

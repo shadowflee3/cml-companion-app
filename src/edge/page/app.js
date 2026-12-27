@@ -1,15 +1,17 @@
-// The page itself: four tabs, and whatever is open. link.js brings the readings, and each one draws the page anew.
+// The page itself: five tabs, and whatever is open. link.js brings the readings, and each one draws the page anew.
 import { draw, h } from './dom.js';
 import { follow, live } from './link.js';
 import { myShip } from './my-ship.js';
 import { askForNews, calls, infoTab, newsAge, opTab, peopleTab } from './org.js';
 import { hitEdges, lagButton } from './signals.js';
+import { mapTab } from './star-map.js';
 import { choose, drawWith, icon, openedWindow, recall, update } from './ui.js';
 import { takeIn } from './you.js';
 
 const TABS = [
   { name: 'op', label: 'Op', show: opTab },
   { name: 'ship', label: 'My ship', show: myShip },
+  { name: 'map', label: 'Map', show: mapTab },
   { name: 'people', label: 'People', show: peopleTab },
   { name: 'info', label: 'Info', show: infoTab },
 ];

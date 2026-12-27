@@ -97,7 +97,7 @@ function set(node, name, value, before) {
 }
 
 function forget(node) {
-  for (const child of node.childNodes) forget(child);
+  if (!memory.get(node)?.props.isOwn) for (const child of node.childNodes) forget(child);
   const gone = memory.get(node)?.gone;
   if (typeof gone === 'function') gone();
   memory.delete(node);

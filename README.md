@@ -104,7 +104,8 @@ doesn't work for you.
 The app can show a page on a small touch screen next to your monitor, such as a Corsair Xeneon Edge. It shows everything
 that the game tells the app, five times a second: your ship with its shields and systems, the numbers of your flight,
 your body, your contract, and whether lag comes from your PC or from the server. It has buttons for your ship: landing
-gear, lights, doors, power, quantum jump and so on. And it shows your org's op and who needs help.
+gear, lights, doors, power, quantum jump and so on. It has a star map with routes. And it shows your org's op and who
+needs help.
 
 1. Right-click the tray icon and tick **Edge screen on this PC**. The app says what the page shows and asks if you want
    it. After your yes it copies a line of code for iCUE. (On Linux it shows a link.)
@@ -141,6 +142,13 @@ What to know about it:
   the list of what may be pressed.
 - **Power can be switched on and off, not moved.** The game has no action yet that moves power between weapons, engines
   and shields.
+- **The map doesn't fly for you.** The game takes no destination from an app. So the map says which place to pick next in
+  the game's star map, shows the two buttons you need, and goes on when the game says that you arrived.
+- **The times on the map are worked out** from your ship's quantum drive and the distance. They fitted real jumps within
+  about 3%. Getting ready before a jump is an estimate, and the trip through a jump point isn't counted. If you changed
+  the drive, the map notices it on a long jump, or you pick it yourself.
+- **Avoid pirates can't promise that.** That way stops at a quiet place first, so that you don't come in on the straight
+  lines that most ships take and where traps wait. Around danger goes round what members reported in the last hour.
 - **The see-through ship is a fan-made drawing**, by [Sokren](https://github.com/Sokren/sc-telemetry-deck), who drew the
   ships by hand from pictures of them. No file of the game is in it, and the designs of the ships belong to Cloud
   Imperium. The engines and guns are part of the drawing. Where the other systems sit inside is our estimate.
@@ -279,6 +287,7 @@ Start with these:
 | `src/edge/org.rs` | Asks cml.tools for the op, ships and people that the page shows, and sends your danger reports and your spot |
 | `src/edge/page/` | The page. `link.js` gets the readings and sends the touches; `readings.js` lists every reading |
 | `src/edge/page/drawn-ship.js` | The hologram: a drawing by Sokren (`sokren/`) with the ship's systems inside, or our own (`schematic.js`) |
+| `src/edge/page/map/` | The star map. `routes.js` finds the ways, `travel.js` works out the times, `guide.js` follows your jumps |
 | `src/desktop/` | What the tray menu offers and does, for both systems |
 | `src/tray/` | Windows: the tray icon and the two windows |
 | `src/linux/` | Linux: the tray icon, the page in the browser, installing and starting at sign-in |
