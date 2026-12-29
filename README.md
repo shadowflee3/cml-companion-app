@@ -139,8 +139,8 @@ What to know about it:
   and what you touched. It sends readings only while a screen is open.
 - **Keep the link to yourself.** Whoever has it can see your readings and press your buttons. If somebody else got it,
   untick the Edge screen and tick it again: the new link has a new key, and the old one doesn't work any more.
-- **It shows things that you may not share**, such as your health, your place and your money. Nobody without your link gets them
-  through this page.
+- **It shows things that you may not share**, such as your health, your place and your money. Nobody without your link gets
+  them through this page.
 - **Nothing old can be used again.** The site can't make up a touch, because it doesn't have the key. The app takes
   each one once, and only within a few seconds after a reading.
 - **One touch is one action.** Nothing is pressed by itself, on a timer, or because of what happens in the game. CIG's
