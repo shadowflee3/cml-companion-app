@@ -262,9 +262,10 @@ This is how it works after 0.5.2:
 1. A new version is prepared in the open, in a folder `releases/<version>`. It holds the notes, the expected
    fingerprints and the signatures. These are made elsewhere, because the signing key isn't on GitHub.
 2. A maintainer starts **Publish release** under **Actions** by hand. Nothing else starts it.
-3. GitHub builds the app from this code. It only publishes if that build has the expected fingerprints, the signatures
-   fit these files and this version, the changelog has the version and its date, and the version isn't out yet
-   (`scripts/check-release.sh`).
+3. GitHub builds the app from this code. It only makes a draft of the release if that build has the expected
+   fingerprints, the signatures fit these files and this version, the changelog has the version and its date, and the
+   version isn't out yet (`scripts/check-release.sh`).
+4. The owner of this repository publishes the draft. From then on its files can't be changed.
 
 An installed app doesn't update from GitHub. It gets the version once CML also puts it on cml.tools.
 
