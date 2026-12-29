@@ -1,26 +1,25 @@
-//! The Edge screen: a page for a small touch screen on this PC, such as a Corsair Xeneon Edge. It shows everything that
-//! the game says about the member and their ship, five times a second, and has buttons for that ship. Off until the member
-//! turns it on in the tray menu; while it is off, nothing listens and no reading is prepared for it.
+//! The Edge screen: a page for a small touch screen, such as a Corsair Xeneon Edge. It shows everything that the game says
+//! about the member and their ship, four times a second, and has buttons for that ship. Off until the member turns it on in
+//! the tray menu; while it is off, there is no connection for it and no reading is prepared.
 //!
-//! The app serves the page itself (src/edge/page), on 127.0.0.1 only, so nobody on another device can reach it. The page
-//! shows readings that never leave the PC, health and location too, so it gets them from the app and nowhere else. Only
-//! the org's op, ships and people come from CML.tools; the app asks for those (org.rs) and passes the answer on.
-//! What keeps the ship and the readings safe:
-//! - Every request for data needs the key from the member's own link, and must come from the page itself
-//!   (`Request::is_ours`). Another website that is open on this PC has neither.
-//! - The page can't load or send anything elsewhere (`page::POLICY`). What goes to CML.tools this way is in org.rs: the
-//!   answer to a call for help, a danger report, and "Send my spot". Each needs a tap of the member's.
+//! The page comes from CML.tools (`/edge`), because iCUE's widget wants https. The files are in src/edge/page. The readings
+//! go through CML.tools too, health and location included, but closed: relay.rs is the way, and seal.rs closes each line
+//! with a key that is only in the member's own link. What keeps the ship and the readings safe:
+//! - The app opens no port for it. It connects to the site that this PC is paired with, and to nothing else.
+//! - The site passes lines on that it can't open. It can't make up an ask either, nor use one twice (`Relay::take`).
+//! - What goes to CML.tools in the open is in org.rs: the answer to a call for help, a danger report, and "Send my spot".
+//!   Each needs a tap of the member's.
 //! - A button press reaches the game through `Stage::press` and nowhere else: one press, one action. Nothing in the app
 //!   presses by itself, and the page only presses just after a real touch. The same goes for the one command that the app
 //!   types into the game's chat (chat/mod.rs).
 //! - Only the actions in actions.rs can be pressed, and only while the game offers them.
 
 mod actions;
-pub mod http;
+mod desk;
 mod org;
-mod page;
+mod relay;
+mod seal;
 
-use std::net::Ipv4Addr;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -28,54 +27,38 @@ use sc_telemetry_client::stream::{ActionsReceiver, ChannelReceiver, ContractRece
 use sc_telemetry_client::{trigger_game_action, ClientError, ConnectionStatus};
 use sc_telemetry_proto::v1::{game_event::GameEventType, GameState, TelemetryStreamResponse, TriggerGameActionStatus};
 use serde_json::{json, Value};
-use tokio::net::TcpListener;
-use tokio::sync::watch;
-use tokio::time::{timeout_at, Instant};
+use tokio::sync::{mpsc, watch};
+use tokio::time::Instant;
 
 use crate::chat;
 use crate::here::Here;
 use crate::privacy::whole_frame;
 
-pub use http::serve;
+pub use relay::keep_open;
 
-/// Always the same, because it is part of the link that the member puts in iCUE.
-pub const PORT: u16 = 29470;
-/// Time between two readings for the page.
-const READING_EVERY: Duration = Duration::from_millis(200);
-/// Without news a reading goes out this often, so that the page knows that the app is still there.
-const STILL_THERE_EVERY: Duration = Duration::from_secs(2);
 /// Presses closer together than this are not passed on. Nobody taps this fast. The game itself also refuses repeats.
 const PRESS_GAP: Duration = Duration::from_millis(50);
 /// Longest hold, for the few actions that can be held.
 const MAX_HOLD_MS: u32 = 2000;
 
-/// A new key for the member's link: 32 random bytes in hexadecimal.
+/// A new key: 32 random bytes in hexadecimal.
 pub fn new_key() -> String {
-    use std::fmt::Write;
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).expect("the system gives random numbers");
+    hexadecimal(&bytes)
+}
+
+fn hexadecimal(bytes: &[u8]) -> String {
+    use std::fmt::Write;
     bytes.iter().fold(String::new(), |mut text, byte| {
         let _ = write!(text, "{byte:02x}");
         text
     })
 }
 
-/// What the member puts in iCUE.
-pub fn link(key: &str) -> String {
-    format!("http://127.0.0.1:{PORT}/#{key}")
-}
-
-/// What goes into iCUE's iFrame widget. iCUE's URL widget can't show the page: it wants https.
-#[cfg(any(windows, all(test, feature = "mock")))]
-pub fn icue_code(key: &str) -> String {
-    format!(r#"<iframe src="{}" width="100%" height="100%" frameborder="0"></iframe>"#, link(key))
-}
-
-/// Opens the door for the page: on this PC only.
-pub async fn listen() -> Result<TcpListener, String> {
-    TcpListener::bind((Ipv4Addr::LOCALHOST, PORT))
-        .await
-        .map_err(|e| format!("The Edge screen can't start, because another program uses port {PORT}: {e}"))
+/// What the member puts in iCUE's URL widget, or opens in a browser.
+pub fn link(site: &str, key: &str) -> String {
+    format!("{}/edge#{key}", site.trim_end_matches('/'))
 }
 
 /// The connection to the game, for as long as a session runs.
@@ -92,6 +75,8 @@ pub struct Live {
 #[derive(Default)]
 pub struct Stage {
     live: watch::Sender<Option<Live>>,
+    /// The member paused sharing. Then the way through CML.tools is closed as well.
+    paused: watch::Sender<bool>,
     last_press: Mutex<Option<Instant>>,
 }
 
@@ -102,6 +87,10 @@ impl Stage {
 
     pub fn leave(&self) {
         self.live.send_replace(None);
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.send_replace(paused);
     }
 
     fn live(&self) -> Option<Live> {
@@ -228,8 +217,8 @@ struct Reading {
 }
 
 impl Reading {
-    /// One line of JSON, with the game's events since the line before. The actions only when they changed.
-    fn line(&self, before: Option<&Reading>, events: &[&str]) -> String {
+    /// What the page gets, with the game's events since the reading before. The actions only when they changed.
+    fn for_page(&self, before: Option<&Reading>, events: &[&str]) -> Value {
         let mut line = json!({ "game": self.game, "frame": self.frame, "contract": self.contract, "events": events });
         if before.is_none_or(|before| before.actions != self.actions) {
             line["actions"] = json!(self.actions);
@@ -237,62 +226,28 @@ impl Reading {
         if before.is_none() {
             line["can_type"] = json!(chat::CAN_TYPE);
         }
-        line.to_string() + "\n"
+        line
     }
 }
 
-/// Hears the game's events for one open page. An event is in one frame only, and most frames never become a reading.
-struct Listener {
-    live: watch::Receiver<Option<Live>>,
-    frames: Option<FrameReceiver>,
-}
-
-impl Listener {
-    /// Hears what happens from now on.
-    fn new(stage: &Stage) -> Self {
-        let mut listener = Listener { live: stage.live.subscribe(), frames: None };
-        listener.follow_session();
-        listener
-    }
-
-    fn follow_session(&mut self) {
-        self.frames = self.live.borrow_and_update().as_ref().map(|live| live.frames.clone());
-        if let Some(frames) = &mut self.frames {
+/// Hears the game's events from now on, through every session, until nobody listens. An event is in one frame only, and
+/// most frames never become a reading.
+async fn hear(mut live: watch::Receiver<Option<Live>>, heard: mpsc::UnboundedSender<&'static str>) {
+    loop {
+        let frames = live.borrow_and_update().as_ref().map(|live| live.frames.clone());
+        if let Some(mut frames) = frames {
             frames.mark_unchanged();
+            while frames.changed().await.is_ok() {
+                for event in frames.borrow_and_update().iter().flat_map(events_in) {
+                    if heard.send(event).is_err() {
+                        return;
+                    }
+                }
+            }
+            // The session is over.
         }
-    }
-
-    /// Listens for this long.
-    async fn events(&mut self, time: Duration) -> Vec<&'static str> {
-        let end = Instant::now() + time;
-        let mut heard = Vec::new();
-        loop {
-            if self.live.has_changed().unwrap_or(false) {
-                self.follow_session();
-            }
-            let Some(frames) = &mut self.frames else {
-                tokio::time::sleep_until(end).await;
-                return heard;
-            };
-            match timeout_at(end, frames.changed()).await {
-                Ok(Ok(())) => heard.extend(frames.borrow_and_update().iter().flat_map(events_in)),
-                // The session is over.
-                Ok(Err(_)) => self.frames = None,
-                Err(_) => return heard,
-            }
-        }
-    }
-
-    /// Waits until there is something new for the page since `before`, or until it is time to say that the app is still
-    /// there. Gives the reading, and the events until then.
-    async fn next_reading(&mut self, stage: &Stage, before: &Reading) -> (Reading, Vec<&'static str>) {
-        let started = Instant::now();
-        loop {
-            let events = self.events(READING_EVERY).await;
-            let reading = stage.reading();
-            if reading != *before || !events.is_empty() || started.elapsed() >= STILL_THERE_EVERY {
-                return (reading, events);
-            }
+        if live.changed().await.is_err() {
+            return;
         }
     }
 }

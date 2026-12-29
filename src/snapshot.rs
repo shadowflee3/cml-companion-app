@@ -90,6 +90,10 @@ pub fn build(
             add_contract(&mut extra, contract);
         }
     }
+    if privacy.crime_stat {
+        // Also when it is 0, so that "none" and "not known" stay apart.
+        insert(&mut extra, "crime_stat", actor.map(|a| a.crime_stat));
+    }
     status["extra"] = Value::Object(extra);
     if let Some(full) = frame_json(frame, privacy) {
         status["full"] = full;

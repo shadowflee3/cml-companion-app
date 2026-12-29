@@ -385,7 +385,7 @@ test('says the way in few words', () => {
 });
 
 test('each word of the app about your spot has a text', () => {
-  const code = ['src/chat/mod.rs', 'src/chat/typing.rs', 'src/edge/http.rs', 'src/edge/org.rs'].map((path) => file(path).toString());
+  const code = ['src/chat/mod.rs', 'src/chat/typing.rs', 'src/edge/desk.rs', 'src/edge/org.rs'].map((path) => file(path).toString());
   const parts = code.map((text) => text.split('#[cfg(test)]')[0]).join('\n');
   const words = [...parts.matchAll(/(?:Err\(|ok_or\(|=> |return )"([a-z]+_[a-z_]+)"/g)].map(([, word]) => word);
   assert.ok(words.length > 12, words.join());

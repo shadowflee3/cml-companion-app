@@ -1,28 +1,28 @@
-//! The Edge screen's server, with the game stand-in from CIG's SDK and a stand-in for CML.tools.
+//! The way to the Edge screen, with the game stand-in from CIG's SDK and a stand-in for CML.tools.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 
 use sc_telemetry_client::Passphrase;
 use sc_telemetry_mock::{MockServer, MockServerBuilder};
 use sc_telemetry_proto::v1::TriggerGameActionStatus as Answer;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::TcpStream;
 use tokio::task::JoinSet;
 
+use super::seal::Keys;
 use super::*;
 use crate::config::Config;
 use crate::session::{self, Control, Game};
-use crate::test_site::{Request, TestSite};
+use crate::test_site::{wait_until, Line, Request, TestSite};
 use crate::{mock, time};
 
 const KEY: &str = "the-key-of-the-link";
 const GEAR: &str = "v_toggle_landing_system";
 const LIGHTS: &str = "v_lights";
 
-/// The Edge screen of a member. Everything stops when it is dropped.
+/// The Edge screen of a member, and what the page does. Everything stops when it is dropped.
 struct Screen {
-    port: u16,
+    keys: Keys,
     stage: Arc<Stage>,
     tasks: JoinSet<()>,
     site: TestSite,
@@ -31,11 +31,11 @@ struct Screen {
 impl Screen {
     async fn on(site: TestSite) -> Self {
         let stage = Arc::<Stage>::default();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
         let mut tasks = JoinSet::new();
-        tasks.spawn(serve(listener, stage.clone(), KEY.into(), config(&site), || {}));
-        Screen { port, stage, tasks, site }
+        tasks.spawn(keep_open(stage.clone(), KEY.into(), config(&site), |_| {}));
+        let screen = Screen { keys: Keys::new(KEY), stage, tasks, site };
+        screen.site.edge.say(json!({ "screens": 1 })).await;
+        screen
     }
 
     /// Runs the app's session with this game, until the page shows the game's actions.
@@ -54,66 +54,62 @@ impl Screen {
             session::run(config, link, control, Arc::new(|_| {})).await;
         });
         game.wait_for_list_actions_calls(1, Duration::from_secs(5)).await;
-        for _ in 0..100 {
+        wait_until("the game is there", || {
             let live = self.stage.live();
-            if live.is_some_and(|live| live.actions.borrow().is_some() && live.frames.borrow().is_some()) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+            live.is_some_and(|live| live.actions.borrow().is_some() && live.frames.borrow().is_some())
+        })
+        .await;
         (self, game)
     }
 
-    /// Sends a request as the page does, with these header lines in place of the page's own.
-    async fn ask_with(&self, first_line: &str, headers: &str, body: &str) -> String {
-        let mut socket = TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
-        let length = body.len();
-        let request = format!("{first_line} HTTP/1.1\r\n{headers}content-length: {length}\r\n\r\n{body}");
-        socket.write_all(request.as_bytes()).await.unwrap();
-        let mut answer = String::new();
-        let _ = tokio::time::timeout(Duration::from_secs(5), socket.read_to_string(&mut answer)).await;
-        answer
+    /// Everything that the page got so far, opened: readings and answers.
+    fn lines(&self) -> Vec<Value> {
+        let open = |line: Line| self.keys.open_as_page(&line.text).expect("closed with the key of the link");
+        self.site.edge.lines().into_iter().map(|line| serde_json::from_str(&open(line)).unwrap()).collect()
     }
 
-    fn headers(&self) -> String {
-        let port = self.port;
-        format!(
-            "Host: 127.0.0.1:{port}\r\nX-CML-Key: {KEY}\r\nOrigin: http://127.0.0.1:{port}\r\n\
-             Sec-Fetch-Site: same-origin\r\n"
-        )
+    fn readings(&self) -> Vec<Value> {
+        self.lines().into_iter().filter(|line| line["stamp"].is_string()).collect()
     }
 
-    async fn ask(&self, first_line: &str, body: &str) -> Value {
-        let answer = self.ask_with(first_line, &self.headers(), body).await;
-        let (_, body) = answer.split_once("\r\n\r\n").expect("an answer");
-        serde_json::from_str(body).unwrap()
+    /// Waits for a reading that passes `is_it`.
+    async fn reading(&self, is_it: impl Fn(&Value) -> bool) -> Value {
+        wait_until("the reading comes", || self.readings().iter().any(&is_it)).await;
+        self.readings().into_iter().find(is_it).unwrap()
     }
 
-    /// Reads the page's readings until one of them passes `is_last`. Gives them all.
-    async fn readings(&self, is_last: impl Fn(&Value) -> bool) -> Vec<Value> {
-        let mut socket = TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
-        socket.write_all(format!("GET /live HTTP/1.1\r\n{}\r\n", self.headers()).as_bytes()).await.unwrap();
-        let mut lines = BufReader::new(socket).lines();
-        let mut readings = Vec::new();
-        let read = async {
-            while !readings.last().is_some_and(&is_last) {
-                let line = lines.next_line().await.unwrap().expect("the page stays open");
-                readings.extend(serde_json::from_str(&line).ok());
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(10), read).await.expect("the reading comes");
-        readings
+    async fn stamp(&self) -> String {
+        self.reading(|_| true).await;
+        self.readings().pop().unwrap()["stamp"].as_str().unwrap().to_owned()
+    }
+
+    fn answers(&self) -> Vec<Value> {
+        self.lines().into_iter().filter(|line| line["answer"].is_string()).collect()
+    }
+
+    /// Asks as the page does. Without `body`, the page only wants to know something.
+    async fn ask(&self, path: &str, body: Option<Value>) -> Value {
+        let id = new_key();
+        let mut ask = json!({ "id": id, "stamp": self.stamp().await, "path": path });
+        if let Some(body) = body {
+            ask["body"] = body;
+        }
+        self.site.edge.say(json!({ "ask": self.keys.close_as_page(&ask.to_string()) })).await;
+        wait_until("the answer comes", || self.answers().iter().any(|line| line["answer"] == id.as_str())).await;
+        self.answers().into_iter().find(|line| line["answer"] == id.as_str()).unwrap()["body"].clone()
     }
 
     async fn press(&self, action: &str) -> String {
         // Longer than the gap between two presses.
         tokio::time::sleep(PRESS_GAP).await;
-        self.press_at_once(action).await
+        let answer = self.ask("/press", Some(json!({ "action": action }))).await;
+        answer["status"].as_str().unwrap().to_owned()
     }
 
-    async fn press_at_once(&self, action: &str) -> String {
-        let answer = self.ask("POST /press", &json!({ "action": action }).to_string()).await;
-        answer["status"].as_str().unwrap().to_owned()
+    /// What the app asked the site for this screen, apart from the ways that go on and the session's own requests.
+    fn asked(&self) -> Vec<Request> {
+        let is_ours = |request: &Request| ["/side", "/spot", "/danger"].iter().any(|end| request.path.ends_with(end));
+        self.site.requests().into_iter().filter(is_ours).collect()
     }
 }
 
@@ -146,89 +142,85 @@ fn game() -> MockServerBuilder {
     MockServer::builder().actions([(GEAR, "movement"), (LIGHTS, "lights"), ("v_eject", "seat")])
 }
 
-#[tokio::test]
-async fn only_the_page_itself_gets_in() {
-    let screen = Screen::on(sharing(false).await).await;
-    let port = screen.port;
-    let own = screen.headers();
-    let another_name = own.replacen("Host: 127.0.0.1", "Host: bad.example", 1);
-    let page = screen.ask_with("GET /", &format!("Host: 127.0.0.1:{port}\r\n"), "").await;
-    assert!(page.starts_with("HTTP/1.1 200"));
-    assert!(!page.to_ascii_lowercase().contains("access-control"), "no other website may read answers");
-    let page = screen.ask_with("GET /", &another_name, "").await;
-    assert!(page.starts_with("HTTP/1.1 403"), "a website that points its name at this PC");
-
-    let strangers = [
-        ("no key", own.replacen(KEY, "", 1), "401"),
-        ("a wrong key", own.replacen(KEY, "guess", 1), "401"),
-        ("two keys", format!("{own}x-cml-key: other\r\n"), "401"),
-        ("another website", own.replacen(&format!("http://127.0.0.1:{port}"), "https://bad.example", 1), "401"),
-        ("a page without an address", own.replacen(&format!("http://127.0.0.1:{port}"), "null", 1), "401"),
-        ("another page on this PC", own.replacen("same-origin", "same-site", 1), "401"),
-        ("another name", another_name, "403"),
-        ("no name", own.replacen("Host", "Ghost", 1), "403"),
-    ];
-    for (who, headers, status) in strangers {
-        for request in ["GET /live", "GET /org", "POST /org", "POST /press", "POST /spot", "POST /danger"] {
-            let answer = screen.ask_with(request, &headers, "{}").await;
-            assert!(answer.starts_with(&format!("HTTP/1.1 {status}")), "{who}: {request}: {answer}");
-        }
+/// The site passes the lines on. It must not be able to read them, to make one up, or to use one again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_site_can_only_pass_lines_on() {
+    let (screen, game) = Screen::on(sharing(false).await).await.with_game(game()).await;
+    screen.reading(|reading| reading["frame"]["vehicle"].is_object()).await;
+    let opened: Vec<_> = screen.site.requests().into_iter().filter(|r| r.path.ends_with("/edge")).collect();
+    assert_eq!(opened.len(), 1);
+    assert_eq!((opened[0].authorization.as_str(), &opened[0].body), ("bearer t", &json!({ "room": screen.keys.room })));
+    assert!(!screen.keys.room.contains(KEY));
+    for line in screen.site.edge.lines() {
+        assert_eq!(line.ticket, "edge t1");
+        assert!(!line.text.contains("Cutlass") && !line.text.contains(KEY), "{}", line.text);
     }
-    assert!(screen.site.requests().is_empty(), "a stranger made the app ask the site for a key");
-    let answer = screen.ask_with("GET /press", &own, "").await;
-    assert!(answer.starts_with("HTTP/1.1 404"), "a link can't press anything");
+
+    let stamp = screen.stamp().await;
+    let press = json!({ "id": "1", "stamp": stamp, "path": "/press", "body": { "action": GEAR } }).to_string();
+    let own = screen.keys.close_as_page(&press);
+    for strange in [
+        press.clone(),
+        Keys::new("another key").close_as_page(&press),
+        screen.keys.close(&press),
+        screen.keys.close_as_page(&press.replace(&stamp, "made up")),
+        screen.keys.close_as_page("{}"),
+        screen.site.edge.lines()[0].text.clone(),
+    ] {
+        screen.site.edge.say(json!({ "ask": strange })).await;
+    }
+    screen.site.edge.say(json!({ "ask": own })).await;
+    wait_until("the real one is answered", || !screen.answers().is_empty()).await;
+    tokio::time::sleep(PRESS_GAP * 2).await;
+    screen.site.edge.say(json!({ "ask": own })).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(screen.answers(), [json!({ "answer": "1", "body": { "status": "ok" } })]);
+    assert_eq!(game.wait_for_trigger_calls(1, Duration::from_secs(1)).await, [GEAR]);
+}
+
+/// While no screen is open, nothing goes out. A new one gets everything, also what didn't change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sends_only_while_a_screen_is_open() {
+    let (screen, _game) = Screen::on(sharing(false).await).await.with_game(game()).await;
+    screen.reading(|reading| reading["actions"] == json!([GEAR, LIGHTS])).await;
+    screen.site.edge.say(json!({ "screens": 0 })).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let before = screen.readings().len();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(screen.readings().len(), before);
+    for screens in [1, 2] {
+        let before = screen.readings().len();
+        screen.site.edge.say(json!({ "screens": screens })).await;
+        wait_until("a reading comes", || screen.readings().len() > before).await;
+        let first = screen.readings().swap_remove(before);
+        assert!(first["actions"].is_array() && first["can_type"].is_boolean(), "{first}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pause_closes_the_way() {
+    let screen = Screen::on(sharing(false).await).await;
+    screen.reading(|_| true).await;
+    screen.stage.set_paused(true);
+    wait_until("it is closed", || !screen.site.edge.is_open()).await;
+    screen.stage.set_paused(false);
+    wait_until("it is back", || screen.site.edge.is_open()).await;
 }
 
 #[tokio::test]
-async fn too_much_is_not_an_answer() {
+async fn comes_back_and_says_once_why_not() {
     let screen = Screen::on(sharing(false).await).await;
-    let long = format!("{}x: {}\r\n", screen.headers(), "x".repeat(20_000));
-    let long_body = "x".repeat(20_000);
-    for answer in
-        [screen.ask_with("GET /", &long, "").await, screen.ask_with("POST /press", &screen.headers(), &long_body).await]
-    {
-        assert!(answer.is_empty() || answer.starts_with("HTTP/1.1 400"), "{answer}");
-    }
-    assert!(screen.ask_with("GET /", &screen.headers(), "").await.starts_with("HTTP/1.1 200"));
+    screen.site.edge.say(json!({ "bye": true })).await;
+    wait_until("it is back", || screen.site.edge.opened.load(Ordering::SeqCst) == 2).await;
 
-    let mut socket = TcpStream::connect(("127.0.0.1", screen.port)).await.unwrap();
-    socket.write_all(b"hello\r\n\r\n").await.unwrap();
-    let mut answer = String::new();
-    socket.read_to_string(&mut answer).await.unwrap();
-    assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
-}
-
-/// How often a screen of `says_once_that_there_is_no_https` was asked for https.
-static HTTPS: AtomicUsize = AtomicUsize::new(0);
-
-#[tokio::test]
-async fn says_once_that_there_is_no_https() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let site = sharing(false).await;
+    static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let site = TestSite::serve(Duration::ZERO, |_| ("409 Conflict".into(), "{}".into())).await;
+    site.edge.refuses.store(true, Ordering::SeqCst);
     let mut tasks = JoinSet::new();
-    let count = || {
-        HTTPS.fetch_add(1, Ordering::Relaxed);
-    };
-    tasks.spawn(serve(listener, Arc::default(), KEY.into(), config(&site), count));
-    for _ in 0..3 {
-        let mut socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        // How a browser starts with https.
-        socket.write_all(&[0x16, 3, 1, 2, 0, 1, 0, 1, 0xfc]).await.unwrap();
-        let mut answer = Vec::new();
-        let _ =
-            tokio::time::timeout(Duration::from_secs(2), socket.read_to_end(&mut answer)).await.expect("no waiting");
-        assert!(answer.is_empty());
-    }
-    // A browser may also open a connection that it doesn't use.
-    drop(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
-    assert_eq!(HTTPS.load(Ordering::Relaxed), 1);
-}
-
-#[test]
-fn icue_gets_a_frame() {
-    let code = icue_code("abc");
-    assert!(code.starts_with("<iframe src=\"http://127.0.0.1:29470/#abc\" "), "{code}");
+    let tell = |problem: &str| TOLD.lock().unwrap().push(problem.to_owned());
+    tasks.spawn(keep_open(Arc::default(), KEY.into(), config(&site), tell));
+    wait_until("it says why", || !TOLD.lock().unwrap().is_empty()).await;
+    assert!(TOLD.lock().unwrap()[0].contains("Another PC"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -237,13 +229,15 @@ async fn one_press_is_one_action() {
     assert_eq!(screen.press(GEAR).await, "not_connected");
     let (screen, game) = screen.with_game(game().trigger_status_for(LIGHTS, Answer::MapInactive)).await;
     assert_eq!(screen.press(GEAR).await, "ok");
-    assert_eq!(screen.press_at_once(GEAR).await, "rate_limited", "too fast for a person");
+    tokio::time::sleep(PRESS_GAP).await;
+    assert_eq!(screen.stage.press(GEAR, None).await, "ok");
+    assert_eq!(screen.stage.press(GEAR, None).await, "rate_limited", "too fast for a person");
     assert_eq!(screen.press(LIGHTS).await, "not_now");
     assert_eq!(screen.press("v_vtol_toggle").await, "not_offered");
     assert_eq!(screen.press("v_eject").await, "not_allowed", "the game offers it, the app doesn't");
     assert_eq!(screen.press("").await, "not_allowed");
-    let pressed = game.wait_for_trigger_calls(2, Duration::from_secs(5)).await;
-    assert_eq!(pressed, [GEAR, LIGHTS]);
+    let pressed = game.wait_for_trigger_calls(3, Duration::from_secs(5)).await;
+    assert_eq!(pressed, [GEAR, GEAR, LIGHTS]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -257,48 +251,13 @@ async fn says_when_the_game_takes_no_actions() {
     assert_eq!(screen.press(GEAR).await, "actions_off");
 }
 
-/// The page is part of the app, so it works without the site.
-#[tokio::test]
-async fn every_file_of_the_page_comes_from_the_app() {
-    let screen = Screen::on(sharing(false).await).await;
-    let mut texts = String::new();
-    for path in page::PATHS {
-        let file = page::file(path).unwrap();
-        let mut socket = TcpStream::connect(("127.0.0.1", screen.port)).await.unwrap();
-        let request = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", screen.port);
-        socket.write_all(request.as_bytes()).await.unwrap();
-        let mut answer = Vec::new();
-        socket.read_to_end(&mut answer).await.unwrap();
-        assert!(answer.ends_with(file.bytes), "{path}");
-        let head = String::from_utf8_lossy(&answer[..answer.len() - file.bytes.len()]).into_owned();
-        assert!(head.starts_with("HTTP/1.1 200 OK") && head.contains(file.kind), "{path}: {head}");
-        assert!(head.contains("default-src 'none'"), "{path}: {head}");
-        let text = std::str::from_utf8(file.bytes).unwrap_or_default();
-        // Each file that another one asks for is there, and none is asked for elsewhere.
-        let folder = &path[..path.rfind('/').unwrap() + 1];
-        for (start, here) in [("from './", folder), ("from '../", "/")] {
-            for (i, _) in text.match_indices(start) {
-                let name = text[i + start.len()..].split('\'').next().unwrap();
-                assert!(page::file(&format!("{here}{name}")).is_some(), "{path}: {name}");
-            }
-        }
-        texts += text;
-    }
-    assert!(screen.site.requests().is_empty());
-
-    let svg = "http://www.w3.org/2000/svg";
-    let texts = texts.replace(svg, "");
-    assert!(!texts.contains("https://") && !texts.contains("http://"), "an address outside this PC");
-}
-
-/// All of it, whatever the member shares with the site: the page never leaves this PC.
+/// All of it, whatever the member shares: only their own screen can open it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_page_gets_every_reading_of_the_game() {
     let (screen, _game) = Screen::on(sharing(false).await).await.with_game(game()).await;
-    let in_ship = |reading: &Value| reading["frame"]["vehicle"].is_object() && reading.get("actions").is_none();
-    let readings = screen.readings(in_ship).await;
-    assert_eq!(readings[0]["actions"], json!([GEAR, LIGHTS]), "only what the app allows");
-    let last = readings.last().unwrap();
+    let first = screen.reading(|reading| reading["actions"].as_array().is_some_and(|list| !list.is_empty())).await;
+    assert_eq!(first["actions"], json!([GEAR, LIGHTS]), "only what the app allows");
+    let last = screen.reading(|reading| reading["frame"]["vehicle"].is_object()).await;
     assert_eq!(last["game"], "connected");
     assert_eq!(last["frame"]["vehicle"]["state"]["name"], "Drake Cutlass Black");
     assert!(last["contract"]["title"].is_string());
@@ -313,23 +272,28 @@ async fn the_page_gets_every_reading_of_the_game() {
 async fn the_page_hears_each_event_once() {
     let flight = mock::frames("TestPilot", 0);
     let (game, frames) = watch::channel(flight.iter().find(|frame| frame.events.is_some()).cloned());
-    let live = showing(frames);
     let stage = Stage::default();
-    let mut listener = Listener::new(&stage);
-    stage.enter(live);
-    assert!(listener.events(READING_EVERY).await.is_empty(), "that was before the page came");
-
-    let play = async {
-        for frame in &flight {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            game.send_replace(Some(frame.clone()));
-        }
-    };
-    let (events, ()) = tokio::join!(listener.events(Duration::from_secs(2)), play);
+    let (heard, mut news) = mpsc::unbounded_channel();
+    let mut ears = JoinSet::new();
+    ears.spawn(hear(stage.live.subscribe(), heard));
+    stage.enter(showing(frames));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(news.try_recv().is_err(), "that was before the page came");
+    for frame in &flight {
+        game.send_replace(Some(frame.clone()));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let events: Vec<_> = std::iter::from_fn(|| news.try_recv().ok()).collect();
     let names = ["SPAWN", "ENTER_SEAT", "LEAVE_SEAT", "DOWNED", "DEAD", "RESPAWN"];
     assert_eq!(events, names.map(|name| format!("GAME_EVENT_TYPE_ACTOR_{name}")));
+    // The next session.
     drop(game);
-    assert!(listener.events(READING_EVERY).await.is_empty());
+    let (game, frames) = watch::channel(None);
+    stage.enter(showing(frames));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    game.send_replace(flight.iter().find(|frame| frame.events.is_some()).cloned());
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(news.try_recv(), Ok("GAME_EVENT_TYPE_ACTOR_SPAWN"));
 }
 
 /// The app asks the site for the org's news, and shows it without the member's own upload.
@@ -337,32 +301,32 @@ async fn the_page_hears_each_event_once() {
 async fn the_orgs_news_comes_through_the_app() {
     let site = TestSite::serve(Duration::ZERO, side_api(1)).await;
     let screen = Screen::on(site).await;
-    let news = screen.ask("GET /org", "").await;
+    let news = screen.ask("/org", None).await;
     assert_eq!(news, json!({ "ok": true, "op": "Night op" }));
-    screen.ask("GET /org", "").await;
-    let paths: Vec<_> = screen.site.requests().into_iter().map(|request| request.path).collect();
+    screen.ask("/org", None).await;
+    let paths: Vec<_> = screen.asked().into_iter().map(|request| request.path).collect();
     assert_eq!(paths, [SIDE_KEY, "/api/side", "/api/side"], "one key is enough");
 }
 
 #[tokio::test]
 async fn asks_for_a_new_view_key_when_the_old_one_is_refused() {
     let screen = Screen::on(TestSite::serve(Duration::ZERO, side_api(2)).await).await;
-    assert_eq!(screen.ask("GET /org", "").await["op"], "Night op");
-    let requests = screen.site.requests();
+    assert_eq!(screen.ask("/org", None).await["op"], "Night op");
+    let requests = screen.asked();
     let keys: Vec<_> = requests.iter().filter(|r| r.path == "/api/side").map(|r| r.authorization.as_str()).collect();
     assert_eq!(keys, ["side view-key-1", "side view-key-2"]);
     // A site that takes none of them gets two tries, not a loop.
     let screen = Screen::on(TestSite::serve(Duration::ZERO, side_api(100)).await).await;
-    assert!(screen.ask("GET /org", "").await["message"].is_string());
-    assert_eq!(screen.site.requests().len(), 4);
+    assert!(screen.ask("/org", None).await["message"].is_string());
+    assert_eq!(screen.asked().len(), 4);
 }
 
 #[tokio::test]
 async fn an_answer_to_a_call_for_help_is_all_that_goes_to_the_site() {
     let screen = Screen::on(TestSite::serve(Duration::ZERO, side_api(1)).await).await;
     let call = json!({ "action": "claim", "pids": ["p1"], "kind": "rescue", "health": 12 });
-    assert_eq!(screen.ask("POST /org", &call.to_string()).await, json!({ "ok": true }));
-    let sent = screen.site.requests().pop().unwrap();
+    assert_eq!(screen.ask("/org", Some(call)).await, json!({ "ok": true }));
+    let sent = screen.asked().pop().unwrap();
     assert_eq!(sent.body, json!({ "action": "claim", "pids": ["p1"], "kind": "rescue" }));
 }
 
@@ -372,14 +336,14 @@ const SPOT: &str = "Coordinates: x:-18930612193.86 y:-2609992498.33 z:-232631.65
 async fn sent_for(screen: &Screen, path: &str, ask: Value) -> (String, Vec<Request>) {
     let is_tap = |request: &Request| request.path.ends_with("/spot") || request.path.ends_with("/danger");
     let before = screen.site.requests().into_iter().filter(is_tap).count();
-    let status = screen.ask(&format!("POST {path}"), &ask.to_string()).await["status"].as_str().unwrap().to_owned();
+    let status = screen.ask(path, Some(ask)).await["status"].as_str().unwrap().to_owned();
     (status, screen.site.requests().into_iter().filter(is_tap).skip(before).collect())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_spot_goes_to_the_site_for_a_rescue_only() {
     let (screen, _game) = Screen::on(sharing(false).await).await.with_game(game()).await;
-    let checked = screen.ask("POST /spot", &json!({ "what": "check", "text": SPOT }).to_string()).await;
+    let checked = screen.ask("/spot", Some(json!({ "what": "check", "text": SPOT }))).await;
     assert_eq!(checked, json!({ "status": "ok", "x": -18930612193.86, "y": -2609992498.33, "z": -232631.65 }));
     for (what, text, word) in [("check", SPOT, "ok"), ("send", "hello", "not_a_spot"), ("", SPOT, "not_allowed")] {
         let (status, sent) = sent_for(&screen, "/spot", json!({ "what": what, "text": text })).await;
@@ -399,12 +363,12 @@ async fn the_spot_goes_to_the_site_for_a_rescue_only() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn types_nothing_without_the_game() {
     let screen = Screen::on(sharing(false).await).await;
-    let ask = json!({ "what": "check" }).to_string();
-    assert_eq!(screen.ask("POST /spot", &ask).await["status"], "not_connected");
+    let ask = json!({ "what": "check" });
+    assert_eq!(screen.ask("/spot", Some(ask.clone())).await["status"], "not_connected");
     #[cfg(target_os = "linux")]
     {
         let (screen, _game) = screen.with_game(game()).await;
-        assert_eq!(screen.ask("POST /spot", &ask).await["status"], "by_hand");
+        assert_eq!(screen.ask("/spot", Some(ask.clone())).await["status"], "by_hand");
     }
 }
 
@@ -452,7 +416,7 @@ async fn says_what_the_site_thinks_of_a_tap() {
     ] {
         let site = TestSite::serve(Duration::ZERO, move |_| (status.to_owned(), body.into())).await;
         let screen = Screen::on(site).await;
-        let answer = screen.ask("POST /spot", &json!({ "what": "send", "text": SPOT }).to_string()).await;
+        let answer = screen.ask("/spot", Some(json!({ "what": "send", "text": SPOT }))).await;
         assert_eq!(answer["status"], word, "{status}");
     }
 }
@@ -470,9 +434,9 @@ async fn compares_dangers_and_spots_with_the_own_game_server() {
     let site = TestSite::serve(Duration::ZERO, move |_| ("200 OK".into(), news.clone().into())).await;
     let screen = Screen::on(site).await;
     let here_of = |news: &Value| [0, 1].map(|i| news["dangers"][i]["here"].clone());
-    assert_eq!(here_of(&screen.ask("GET /org", "").await), [Value::Null, Value::Null], "not in the game");
+    assert_eq!(here_of(&screen.ask("/org", None).await), [Value::Null, Value::Null], "not in the game");
     let (screen, _game) = screen.with_game(game()).await;
-    let news = screen.ask("GET /org", "").await;
+    let news = screen.ask("/org", None).await;
     assert_eq!(here_of(&news), [true, false]);
     assert_eq!(
         news["help"],
@@ -508,24 +472,18 @@ async fn says_why_there_is_no_news() {
         ("200 OK", r#"{"key":"\"><script>"}"#, "Can't reach", true),
     ] {
         let site = TestSite::serve(Duration::ZERO, move |_| (status.to_owned(), body.into())).await;
-        let answer = Screen::on(site).await.ask("GET /org", "").await;
+        let answer = Screen::on(site).await.ask("/org", None).await;
         assert!(answer["message"].as_str().unwrap().contains(words), "{status}: {answer}");
         assert_eq!(answer["is_passing"] == true, is_passing, "{status}");
     }
 }
 
 #[tokio::test]
-async fn switching_it_off_closes_open_pages() {
+async fn switching_it_off_closes_the_way() {
     let mut screen = Screen::on(sharing(false).await).await;
-    let mut socket = TcpStream::connect(("127.0.0.1", screen.port)).await.unwrap();
-    socket.write_all(format!("GET /live HTTP/1.1\r\n{}\r\n", screen.headers()).as_bytes()).await.unwrap();
-    let mut part = [0; 4096];
-    assert!(socket.read(&mut part).await.unwrap() > 0);
+    screen.reading(|_| true).await;
     screen.tasks.shutdown().await;
-    let rest = tokio::time::timeout(Duration::from_secs(3), async {
-        while socket.read(&mut part).await.is_ok_and(|n| n > 0) {}
-    });
-    assert!(rest.await.is_ok(), "still open");
+    wait_until("it is closed", || !screen.site.edge.is_open()).await;
 }
 
 #[test]
@@ -533,5 +491,5 @@ fn keys_are_long_and_never_the_same() {
     let (one, two) = (new_key(), new_key());
     assert_eq!(one.len(), 64);
     assert_ne!(one, two);
-    assert_eq!(link("k"), "http://127.0.0.1:29470/#k");
+    assert_eq!(link("https://cml.tools/", "k"), "https://cml.tools/edge#k");
 }

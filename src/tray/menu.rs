@@ -77,7 +77,6 @@ fn run(action: Action, window: HWND) {
         }
         Action::ToggleAutoUpdate => updates::toggle_automatic(window),
         Action::ToggleEdgeScreen => edge_screen::toggle(window),
-        Action::EdgeCode => edge_screen::copy_code(window),
         Action::EdgeLink => edge_screen::copy_link(window),
         Action::ForgetPassphrase => {
             secret::forget();
@@ -92,6 +91,7 @@ fn run(action: Action, window: HWND) {
 fn toggle_pause(window: HWND) {
     let Some((paused, control)) = with_ui(|ui| {
         ui.paused = !ui.paused;
+        ui.stage.set_paused(ui.paused);
         (ui.paused, ui.session.as_ref().map(|session| session.control.clone()))
     }) else {
         return;

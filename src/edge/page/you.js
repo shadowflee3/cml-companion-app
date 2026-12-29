@@ -1,7 +1,7 @@
 // You, in the game: the newest reading, what happened to you since the page opened, and whether the buttons can work.
 import { NOTHING, lagOf, watch } from './flight.js';
 import { ratio, ship, word } from './frame.js';
-import { live } from './link.js';
+import { isRelayed, live } from './link.js';
 import { choose, recall } from './ui.js';
 
 const LOG_LENGTH = 40;
@@ -86,6 +86,15 @@ export function obstacle() {
       more:
         'Right-click the CML Companion icon next to the clock, and copy the Edge screen again: the code for iCUE’s ' +
         'iFrame widget, or the link for a browser.',
+    };
+  }
+  if (app !== 'on' && isRelayed) {
+    return {
+      say: app === 'starting' ? 'Connecting to your PC…' : 'Your PC isn’t connected.',
+      tap: 'your PC isn’t connected.',
+      more:
+        'On your gaming PC, start CML Companion. In its tray menu, Edge screen through cml.tools must be ticked, and ' +
+        'sharing must not be paused. If that is so, copy the link again: it is a new one each time you tick it.',
     };
   }
   if (app !== 'on') {

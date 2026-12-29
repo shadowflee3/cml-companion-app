@@ -13,8 +13,11 @@ export class Room {
   #columns = new Map();
   #skin = [];
 
-  /** `triangles` as pen.js draws them. `half` is half the width, height and length of the hull. */
-  constructor(triangles, half) {
+  /**
+   * `triangles` as pen.js draws them. `half` is half the width, height and length of the hull. `isShell`: the skin can
+   * have holes and rooms, so everything between its lowest and its highest place counts as solid.
+   */
+  constructor(triangles, half, isShell = false) {
     this.#cell = (half[2] * 2) / CELLS;
     this.#reach = [half[0], half[2]].map((size) => Math.ceil(size / this.#cell));
     const crossings = new Map();
@@ -25,7 +28,7 @@ export class Room {
       if (Math.abs(up) > UPRIGHT * 3) this.#cross(corners, up > 0, crossings);
     }
     for (const [key, list] of crossings) {
-      const solid = solidOf(list);
+      const solid = isShell ? [wholeOf(list)] : solidOf(list);
       if (solid.length) this.#columns.set(key, solid);
     }
   }
@@ -137,6 +140,11 @@ export class Room {
 }
 
 const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+function wholeOf(crossings) {
+  const heights = crossings.map(([y]) => y);
+  return [Math.min(...heights), Math.max(...heights)];
+}
 
 /** From the skins in one column, bottom to top: where the hull is solid. Bodies may overlap. */
 function solidOf(crossings) {

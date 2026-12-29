@@ -5,7 +5,7 @@
 //! - The address holds a key that works once, for two minutes. The page trades it for the key that all other requests
 //!   need. So the address is of no use to someone who finds it later, for example in the history of the browser.
 //! - Only the newest window works.
-//! - Requests from other websites are refused, as on the Edge screen (edge/http.rs).
+//! - Requests from other websites are refused, see `Request::is_ours`.
 //! - The passphrase only goes from the page to the app. The page never gets it back.
 
 use std::net::Ipv4Addr;
@@ -20,9 +20,9 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 use zeroize::{Zeroize, Zeroizing};
 
+use super::http::{self, Request};
 use super::{desk, Event, Origin};
 use crate::desktop::menu::Action;
-use crate::edge::http::{self, Request};
 use crate::edge::new_key;
 
 const PAGE: &str = include_str!("window.html");

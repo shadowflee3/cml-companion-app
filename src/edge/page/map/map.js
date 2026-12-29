@@ -2,6 +2,7 @@
 // It is the same on cml.tools and on the app's own Edge screen. Each of them gives `starMap` a `source`.
 import { draw, h } from '../dom.js';
 import { Guide, Track } from './guide.js';
+import { matesOn } from './mates.js';
 import { keep, kept } from './kept.js';
 import { button, icon, screens } from './panel.js';
 import { Places, SYSTEMS, stopFor } from './places.js';
@@ -16,13 +17,19 @@ const DATA = Promise.all(
 /** Used for the times until your ship is known. Most ships of one seat have a drive like it. */
 const USUAL = 'Voyage';
 
+const HINT = {
+  mouse: 'Drag to move, scroll to zoom, right-drag to turn',
+  touch: 'Drag to move, two fingers to turn',
+};
+
 /**
  * Draws the map into `node`. `source()` gives what is known now:
  * - `you`: `path` (the game's names for where you are, from the system down), `ship`, `shipClass`, `isLanded`, `quantum`
  *   (OFF, IDLE, ALIGNING, TRAVELING or COOLDOWN), `to`, `left` in metres and `eta` in seconds. Or null;
  * - `note`: why there is no `you`;
  * - `dangers`: `what`, `place`, `ago` and `isMaybe` (it can be on another game server). Left out where nobody reports any;
- * - `people`: `name` and `path` of members who share where they are;
+ * - `people`: `name`, `path` and in a jump `jump` of members who share where they are, see mates.js. Left out for who may
+ *   not see any;
  * - `keys`: buttons that press something in the game, or nothing.
  * Call `update` when any of it changed, and `stop` when the map goes.
  */
@@ -55,8 +62,12 @@ class View {
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'map-canvas';
     this.canvas.setAttribute('role', 'img');
-    this.canvas.setAttribute('aria-label', 'Star map. Everything on it is also in the list.');
-    this.sky = new Sky(this.canvas, places, { onPick: (place) => this.pick(place), onView: () => this.redraw() });
+    this.canvas.setAttribute('aria-label', 'Star map. Everything on it is also in the list. Arrow keys move it, plus and minus zoom.');
+    this.sky = new Sky(this.canvas, places, {
+      onPick: (place) => this.pick(place),
+      onView: () => this.seeMoved(),
+      onReset: () => this.look(),
+    });
     this.take();
     this.guide = this.restore();
     if (this.guide) this.screens.push({ name: 'guide' });
@@ -65,6 +76,7 @@ class View {
     this.watch = new ResizeObserver(() => this.fit());
     this.watch.observe(node);
     this.watch.observe(this.canvas);
+    this.isTouch = matchMedia('(pointer: coarse)').matches;
     // Clocks go on without news.
     this.clock = setInterval(() => !document.hidden && this.update(), 1000);
   }
@@ -119,6 +131,7 @@ class View {
       place: this.places.anywhere(danger.place, this.track.system),
       said: danger.place,
     }));
+    this.mates = this.now.people && matesOn(this.places, this.now.people);
   }
 
   get drive() {
@@ -263,6 +276,14 @@ class View {
     this.open({ name: 'place', place });
   }
 
+  /** Shows org mates: at their place, on their way, or only the system when the game says no more. */
+  showMates({ place, from, to, system }) {
+    if (place) this.openPlace(place);
+    else if (from) this.sky.showAll([from, to]);
+    else if (to) this.sky.showPlace(to);
+    else if (system) this.sky.showSystem(system);
+  }
+
   goTo(place) {
     keep({ last: [place.id, ...kept.last.filter((id) => id !== place.id)].slice(0, 5) });
     this.kind = 'fastest';
@@ -300,6 +321,12 @@ class View {
     else this.sky.showAll([...new Set(list.map(stopFor))]);
   }
 
+  /** The hint goes once you moved the map yourself. */
+  seeMoved() {
+    if (this.sky.isMoved && !kept.isMoved) keep({ isMoved: true });
+    this.redraw();
+  }
+
   // ---- Drawing ----
 
   redraw() {
@@ -324,8 +351,14 @@ class View {
         { class: 'map-picture' },
         h('div', { class: 'map-box', isOwn: true, made: (box) => box.append(this.canvas) }),
         this.systems(),
+        this.sky.isMoved && button('pill map-reset', () => this.look(), icon('whole'), h('span', null, 'Reset', h('i', null, ' view'))),
         this.zoomKeys(),
-        h('p', { class: 'map-credit' }, 'Places: Star Citizen Wiki, CC BY-SA 4.0'),
+        h(
+          'p',
+          { class: 'map-credit' },
+          !kept.isMoved && h('b', { class: 'map-hint' }, this.isTouch ? HINT.touch : HINT.mouse),
+          'Places: Star Citizen Wiki, CC BY-SA 4.0',
+        ),
       ),
     );
     sky.show({ ...this.scene(), covers: this.covers() });
@@ -334,7 +367,7 @@ class View {
   /** Where the buttons on the picture are, so that no name goes under them. */
   covers() {
     const { left, top } = this.canvas.getBoundingClientRect();
-    return [...this.node.querySelectorAll('.map-systems, .map-zoom, .map-credit')].map((each) => {
+    return [...this.node.querySelectorAll('.map-systems, .map-reset, .map-zoom, .map-credit')].map((each) => {
       const box = each.getBoundingClientRect();
       return { x: box.left - left, y: box.top - top, wide: box.width, high: box.height };
     });
@@ -353,18 +386,12 @@ class View {
     const ship = jump
       ? { from: jump.from, to: jump.to ?? guide?.jump?.to, part: jump.total ? 1 - jump.left / jump.total : 0 }
       : track.place && { place: track.place };
-    const people = new Map();
-    for (const { name, path } of this.now.people ?? []) {
-      const { place } = this.places.find(path);
-      if (place) people.set(place, [...(people.get(place) ?? []), name]);
-    }
-    const short = (names) => (names.length > 3 ? `${names.length} members` : names.join(', '));
     return {
       ways,
       shown: screen.name === 'guide' ? null : screen.place,
       ship: this.now.you && ship,
       dangers: this.onMap(),
-      people: new Map([...people].map(([place, names]) => [place, short(names)])),
+      mates: this.mates ?? [],
     };
   }
 
@@ -396,13 +423,18 @@ class View {
   zoomKeys() {
     const { sky, track } = this;
     const you = track.jump?.from ?? track.place;
-    const key = (name, label, onclick) =>
-      h('button', { type: 'button', class: 'map-round', 'aria-label': label, title: label, onclick }, icon(name));
+    const key = (name, label, onclick, more) =>
+      h('button', { type: 'button', key: name, class: `map-round is-${name}`, 'aria-label': label, title: label, onclick, ...more }, icon(name));
+    const turn = () => {
+      sky.isTurning = !sky.isTurning;
+      this.redraw();
+    };
     return h(
       'div',
       { class: 'map-zoom' },
       this.now.you && you && key('you', 'Show where you are', () => sky.showPlace(you)),
-      key('plus', 'Closer', () => sky.zoom(0.55, { x: sky.width / 2, y: sky.height / 2 })),
+      key('turn', 'Drag to turn', turn, { 'aria-pressed': String(sky.isTurning) }),
+      key('plus', 'Closer', () => sky.zoom(0.55, sky.middle)),
       key('minus', 'Further', () => sky.zoom(1.8)),
     );
   }

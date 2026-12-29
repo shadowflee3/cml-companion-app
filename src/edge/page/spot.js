@@ -12,7 +12,7 @@ import { you } from './you.js';
 const state = { own: null, busy: null, said: null };
 
 const ANSWERS = {
-  no_window: 'Star Citizen isn’t running on this PC.',
+  no_window: 'Star Citizen isn’t running on your PC.',
   not_connected: 'The app isn’t connected to the game.',
   not_in_game: 'Get into the game world first.',
   menu_open: 'Close the menu in the game first, then tap again.',
@@ -46,7 +46,7 @@ const KINDS = {
   },
   check: {
     title: 'Check where I am',
-    about: 'This finds out exactly where you are, for the way to someone. It stays on this PC.',
+    about: 'This finds out exactly where you are, for the way to someone. Only this screen gets it.',
     done: null,
   },
 };

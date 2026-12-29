@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
+use std::future::Future;
 use std::time::Duration;
 
 use reqwest::{RequestBuilder, Response, StatusCode};
@@ -44,10 +45,13 @@ pub struct Added {
     pub already: u64,
 }
 
-/// The HTTP client for every request the app makes to a site.
+/// The HTTP client for every request the app makes to a site, apart from the two lasting connections.
 pub fn http_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
+    client(|builder| builder.timeout(Duration::from_secs(20)))
+}
+
+fn client(limit: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder) -> reqwest::Client {
+    limit(reqwest::Client::builder())
         .user_agent(format!("CML-Companion/{VERSION}"))
         // Never follow a redirect: what the app sends goes to the site it is paired with, or nowhere.
         .redirect(reqwest::redirect::Policy::none())
@@ -55,8 +59,17 @@ pub fn http_client() -> reqwest::Client {
         .expect("the TLS settings are fixed at build time")
 }
 
+/// The site says something at least every 15 seconds on an answer that goes on. After this long without a word it is gone.
+const SILENCE: Duration = Duration::from_secs(40);
+/// How long a request may take on `Site::lasting`, which has no limit of its own.
+const PATIENCE: Duration = Duration::from_secs(10);
+/// The longest line that the site sends.
+const MAX_LINE: usize = 64 * 1024;
+
 pub struct Site {
     client: reqwest::Client,
+    /// For requests and answers that go on for as long as both sides like.
+    lasting: reqwest::Client,
     /// Address without a slash at the end, e.g. `https://cml.tools`.
     pub address: String,
     token: Option<String>,
@@ -66,6 +79,8 @@ impl Site {
     pub fn new(config: &Config) -> Self {
         Site {
             client: http_client(),
+            // Small lines should leave at once.
+            lasting: client(|builder| builder.connect_timeout(PATIENCE).tcp_nodelay(true)),
             address: config.site.trim_end_matches('/').to_owned(),
             token: config.token.clone(),
         }
@@ -153,10 +168,46 @@ impl Site {
         Ok((answer.status(), answer.json().await.unwrap_or_default()))
     }
 
-    /// Sends telemetry. This is the only function that does. Gives the HTTP status and the answer.
+    /// The ordinary upload of telemetry. Gives the HTTP status and the answer.
     pub async fn send_telemetry(&self, body: &Value) -> Result<(StatusCode, Value), SiteError> {
         let answer = self.send(self.client.post(self.url("ingest")).json(body)).await?;
         Ok((answer.status(), answer.json().await.unwrap_or_default()))
+    }
+
+    /// Opens one of the two lasting connections: `live` for the member's own readings in real time (live/mod.rs), and `edge`
+    /// for their Edge screen (edge/relay.rs). `Ok(Err(..))` is the site's no.
+    pub async fn open_lines(
+        &self,
+        endpoint: &str,
+        body: Option<&Value>,
+    ) -> Result<Result<Lines, StatusCode>, SiteError> {
+        let request = self.lasting.post(self.url(endpoint));
+        let request = match body {
+            Some(body) => request.json(body),
+            None => request.body(""),
+        };
+        let answer = in_time(self.send(request)).await??;
+        let status = answer.status();
+        Ok(if status == StatusCode::OK { Ok(Lines { answer, rest: Vec::new() }) } else { Err(status) })
+    }
+
+    /// Sends one line on an open connection. `ticket` is `Live <ticket>` or `Edge <ticket>`, from its first line. This PC's
+    /// own token doesn't go along.
+    pub async fn send_line(&self, endpoint: &str, ticket: &str, line: String) -> Result<StatusCode, SiteError> {
+        let request = self.lasting.put(self.url(endpoint)).header("authorization", ticket).body(line);
+        Ok(in_time(request.send()).await??.status())
+    }
+
+    /// Sends line after line in one request, until `lines` ends. The answer comes then, or at the first line that the site
+    /// doesn't take.
+    pub async fn send_lines(
+        &self,
+        endpoint: &str,
+        ticket: &str,
+        lines: reqwest::Body,
+    ) -> Result<StatusCode, SiteError> {
+        let request = self.lasting.put(self.url(endpoint)).header("authorization", ticket);
+        Ok(request.header("content-type", "application/x-ndjson").body(lines).send().await?.status())
     }
 
     /// The names of all known blueprints, in lower case. None when the member has blueprint import off.
@@ -180,6 +231,38 @@ impl Site {
             total.already += answer["already"].as_u64().unwrap_or(0);
         }
         Ok(total)
+    }
+}
+
+async fn in_time<T>(work: impl Future<Output = T>) -> Result<T, SiteError> {
+    tokio::time::timeout(PATIENCE, work).await.map_err(|_| SiteError::Other("the site didn't answer".into()))
+}
+
+/// An answer of the site that goes on, one line of JSON at a time.
+#[derive(Debug)]
+pub struct Lines {
+    answer: Response,
+    rest: Vec<u8>,
+}
+
+impl Lines {
+    /// The next line. None when the connection ended, or when there is no word from the site for too long. If this is
+    /// dropped while it waits, nothing gets lost.
+    pub async fn next(&mut self) -> Option<Value> {
+        loop {
+            while let Some(end) = self.rest.iter().position(|byte| *byte == b'\n') {
+                let line: Vec<u8> = self.rest.drain(..=end).collect();
+                // The site sends an empty line now and then, to say that it is still there.
+                if let Ok(line) = serde_json::from_slice(&line) {
+                    return Some(line);
+                }
+            }
+            if self.rest.len() > MAX_LINE {
+                return None;
+            }
+            let part = tokio::time::timeout(SILENCE, self.answer.chunk()).await.ok()?.ok()??;
+            self.rest.extend_from_slice(&part);
+        }
     }
 }
 

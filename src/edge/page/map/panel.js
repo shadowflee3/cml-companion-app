@@ -2,6 +2,7 @@
 // View in map.js, which knows everything and does everything.
 import { h } from '../dom.js';
 import { keep, kept } from './kept.js';
+import { crowds } from './mates.js';
 import { ORDER, about, chain, inOrder, stopFor } from './places.js';
 import { KINDS, isSame } from './routes.js';
 import { shortName, tintOf } from './sky.js';
@@ -17,7 +18,8 @@ const MOST_FOUND = 25;
 const ICONS = {
   back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', done: 'M5 12.5l4.500 4.500L19 7.500', plus: 'M12 5v14M5 12h14',
   minus: 'M5 12h14', find: 'M10.500 4a6.500 6.500 0 100 13 6.500 6.500 0 000-13zM15.500 15.500L20 20',
-  you: 'M12 3l7 17-7-4-7 4z',
+  you: 'M12 3l7 17-7-4-7 4z', turn: 'M20 11a8 8 0 10-2.300 6M20 5v6h-6',
+  whole: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', mate: 'M12 4a4 4 0 100 8 4 4 0 000-8zM4.500 20a7.500 7.500 0 0115 0',
 };
 export const icon = (name) =>
   h('svg', { viewBox: '0 0 24 24', class: 'map-icon', 'aria-hidden': 'true' }, h('path', { d: ICONS[name] }));
@@ -98,6 +100,58 @@ function groups(view, children, onPick) {
   });
 }
 
+// ---- Org mates ----
+
+/** More rows than this start closed. */
+const MOST_MATES = 4;
+
+/** Where they are, in words. Only what the game said. */
+function whereabouts({ place, to, said, isJump, system }) {
+  if (isJump) return to || said ? `Jumping to ${to?.name ?? said}` : `Jumping, in ${system}`;
+  if (!place) return system ? `Somewhere in ${system}` : said;
+  const { parent } = place;
+  return list(place.name, parent && parent.kind !== 'star' ? parent.name : place.system);
+}
+
+/** One row for each place, with everybody who is there. */
+const mateRows = (view, mates) =>
+  h(
+    'div',
+    { class: 'map-rows', key: 'mate rows' },
+    crowds(mates, view.track.system ?? view.sky.system).map((crowd) => {
+      const { key, names } = crowd;
+      return h(
+        'button',
+        { type: 'button', class: 'map-row', key, onclick: () => view.showMates(crowd) },
+        h('i', { class: 'map-mate' }, names.length > 1 ? names.length : icon('mate')),
+        h('span', null, h('b', null, names.join(', ')), h('small', null, whereabouts(crowd))),
+        icon('next'),
+      );
+    }),
+  );
+
+function orgMates(view) {
+  const { mates, screen } = view;
+  if (!mates) return null;
+  if (!mates.length) return muted('No org mates on the map right now.');
+  if (crowds(mates).length <= MOST_MATES) return [h('h3', { key: 'mates' }, 'Org mates'), mateRows(view, mates)];
+  const isOpen = screen.group === 'mates';
+  const change = () => {
+    screen.group = isOpen ? null : 'mates';
+    view.redraw();
+  };
+  return [
+    h(
+      'button',
+      { type: 'button', class: 'map-group', 'aria-expanded': String(isOpen), key: 'mates', onclick: change },
+      h('b', null, 'Org mates'),
+      h('span', null, mates.length),
+      icon('next'),
+    ),
+    isOpen && mateRows(view, mates),
+  ];
+}
+
 // ---- Where to? ----
 
 const jumpWords = ({ to }) => (to ? `Jumping to ${to.name}` : 'Jumping');
@@ -121,6 +175,7 @@ function home(view) {
       ? results(view, goTo)
       : [
           view.dangers.map((danger) => warning(view, danger)),
+          orgMates(view),
           last.length > 0 && [
             h('h3', { key: 'last' }, 'Last places'),
             h('div', { class: 'map-rows', key: 'last rows' }, last.map((place) => row(place, () => goTo(place), about(place)))),
@@ -151,11 +206,7 @@ function warning(view, { what, said, place, ago, isMaybe }) {
 
 function place(view) {
   const { place: now } = view.screen;
-  const isIn = ({ path }) => {
-    const { place: at } = view.places.find(path);
-    return at && chain(at).includes(now);
-  };
-  const here = (view.now.people ?? []).filter(isIn);
+  const here = (view.mates ?? []).filter(({ place: at }) => at && chain(at).includes(now));
   const isHere = view.start === now && !view.track.jump;
   const dangers = view.dangers.filter((danger) => danger.place === now);
   return [
@@ -163,7 +214,11 @@ function place(view) {
     title(now.name, about(now)),
     dangers.map(({ what, ago }) => h('p', { class: 'map-danger' }, h('b', null, what), h('span', null, ago))),
     isHere ? h('p', { class: 'map-good' }, 'You’re here') : button('main', () => view.goTo(now), 'Go here'),
-    here.length > 0 && h('p', null, h('span', { class: 'map-muted' }, 'Here now: '), here.map(({ name }) => name).join(', ')),
+    // Who is right here needs only names. For the moons and stations round it, the rows say where.
+    here.length > 0 && [
+      h('h3', { key: 'mates' }, here.length > 1 ? `${here.length} org mates here` : 'Org mate here'),
+      here.every(({ place: at }) => at === now) ? h('p', { key: 'names' }, here.map(({ name }) => name).join(', ')) : mateRows(view, here),
+    ],
     groups(view, now.children, (each) => view.openPlace(each)),
   ];
 }

@@ -63,7 +63,7 @@ export async function readKept() {
 
 // ---- Loading a zip ----
 
-const newWorker = () => new Worker('/model-worker.js', { type: 'module' });
+const newWorker = () => new Worker(new URL('model-worker.js', import.meta.url), { type: 'module' });
 /** "RSI_Aquila.ctm" is "RSI Aquila". */
 export const nameOf = (file) => file.replace(/\.[a-z0-9]+$/i, '').replaceAll('_', ' ');
 

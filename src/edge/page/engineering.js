@@ -4,6 +4,7 @@ import { keys, lastAnswer, readyLine } from './buttons.js';
 import { draw, h } from './dom.js';
 import { drawingOf } from './drawing.js';
 import { shipRing } from './figures.js';
+import { shapeFromFolder } from './folder.js';
 import { FACE_NAMES, capital, isLit, lamp, quantumState, shieldFaces, ship } from './frame.js';
 import { HologramDrawing } from './gl.js';
 import { Turntable, VIEWS, broken, canDraw, drawingFor, stage } from './hologram.js';
@@ -271,29 +272,42 @@ function overview(systems, layout) {
   ];
 }
 
+/** Whose shape the blue ship has. */
+function aboutShape(layout) {
+  const estimate = 'The parts inside are real. Where each one sits is our estimate.';
+  if (shapeFromFolder(layout)) {
+    return [
+      h('p', null, h('b', null, 'The blue ship is a model from the folder that you picked on this PC.')),
+      h('p', null, 'It stays on this PC. The design of the ship belongs to Cloud Imperium.'),
+      h('p', null, estimate),
+    ];
+  }
+  if (drawingOf(layout.class_name)) {
+    return [
+      h('p', null, h('b', null, 'The blue ship is a fan-made drawing, not a model from the game.')),
+      h(
+        'p',
+        null,
+        'Sokren drew it by hand for SC Telemetry Deck (MPL 2.0, github.com/Sokren/sc-telemetry-deck). The design of ' +
+          'the ship belongs to Cloud Imperium.',
+      ),
+      h('p', null, estimate),
+    ];
+  }
+  const size = [layout.length, layout.width, layout.height].map(Math.round).join(' x ');
+  return [
+    h('p', null, h('b', null, 'The blue ship is our schematic, not the ship’s real shape.')),
+    h('p', null, `Its size (${size} m), engines, guns and parts are real. Where a part sits is our estimate.`),
+  ];
+}
+
 function aboutView(layout) {
   if (!layout || !canDraw()) {
     return help('About this view', h('p', null, noDrawing(), ' Tap a system for its parts and buttons.'));
   }
-  const size = [layout.length, layout.width, layout.height].map(Math.round).join(' x ');
-  const shape = drawingOf(layout.class_name)
-    ? [
-        h('p', null, h('b', null, 'The blue ship is a fan-made drawing, not a model from the game.')),
-        h(
-          'p',
-          null,
-          'Sokren drew it by hand for SC Telemetry Deck (MPL 2.0, github.com/Sokren/sc-telemetry-deck). The design ' +
-            'of the ship belongs to Cloud Imperium.',
-        ),
-        h('p', null, 'The parts inside are real. Where each one sits is our estimate.'),
-      ]
-    : [
-        h('p', null, h('b', null, 'The blue ship is our schematic, not the ship’s real shape.')),
-        h('p', null, `Its size (${size} m), engines, guns and parts are real. Where a part sits is our estimate.`),
-      ];
   return help(
     'About this view',
-    shape,
+    aboutShape(layout),
     h('p', null, 'The game reports each system as a whole, not each part. Tap a system for its parts and buttons.'),
     h('p', null, 'One finger turns the ship. Two fingers zoom and move it.'),
     h(

@@ -28,7 +28,7 @@ Start it without arguments, or from your list of apps, to run it in the system t
 const HELP: &str = "\
   cml-companion pair [--site https://cml.tools]   link this PC to your CML.tools account
   cml-companion run [--game 127.0.0.1:2942]       read telemetry and upload while you play
-  cml-companion run --edge                        the same, and show the Edge screen on this PC while it runs
+  cml-companion run --edge                        the same, with your Edge screen on cml.tools while it runs
   cml-companion run --mock <RSI handle>           send a short made-up test flight to your own account
   cml-companion blueprints [--folder <LIVE folder>] [--any-language | --english-only]
                                                   add the blueprints in your Game.log to CML.tools
@@ -142,6 +142,7 @@ async fn status() -> Result<(), String> {
     println!("Sharing:    {} ({mode})", on(settings.sharing));
     println!("Location:   {}", on(settings.share_location));
     println!("Health:     {}", on(settings.share_vitals));
+    println!("CrimeStat:  {}", on(settings.share_crime_stat));
     println!("Kill feed:  {}", on(settings.import_kills));
     println!("Blueprints: {}", on(settings.import_blueprints));
     println!("Live op:    {}", settings.live_op.as_deref().unwrap_or("none"));
@@ -197,7 +198,7 @@ async fn run_session(args: &[String]) -> Result<(), String> {
         return Err("CML Companion is running already. Quit it from the tray menu first.".into());
     };
     let stage = Arc::new(Stage::default());
-    let _edge = if has(args, "--edge") { Some(start_edge(&config, &stage).await?) } else { None };
+    let _edge = if has(args, "--edge") { Some(start_edge(&config, &stage)) } else { None };
     let control = Arc::new(Control::new(false, stage));
     let stop = control.clone();
     tokio::spawn(async move {
@@ -231,14 +232,15 @@ async fn run_session(args: &[String]) -> Result<(), String> {
     }
 }
 
-/// Shows the Edge screen until the result is dropped. Uses the member's own link, or a new one if they have none.
-async fn start_edge(config: &Config, stage: &Arc<Stage>) -> Result<tokio::task::JoinSet<()>, String> {
+/// Keeps the way to the Edge screen open until the result is dropped. Uses the member's own link, or a new one if they have
+/// none.
+fn start_edge(config: &Config, stage: &Arc<Stage>) -> tokio::task::JoinSet<()> {
     let key = config.edge_key.clone().unwrap_or_else(edge::new_key);
-    let listener = edge::listen().await?;
-    println!("Edge screen, on this PC only: {}", edge::link(&key));
+    println!("Your Edge screen: {}", edge::link(&config.site, &key));
+    println!("Whoever has this link can see your readings and press your buttons, so keep it to yourself.");
     let mut task = tokio::task::JoinSet::new();
-    task.spawn(edge::serve(listener, stage.clone(), key, config.clone(), || println!("The Edge screen has no https.")));
-    Ok(task)
+    task.spawn(edge::keep_open(stage.clone(), key, config.clone(), |problem| println!("Edge screen: {problem}")));
+    task
 }
 
 /// Starts a small game stand-in on this PC, which plays the scripted test flight.
@@ -278,7 +280,7 @@ fn print_mock_payloads(handle: &str) {
     // The flight starts a minute ago, so that all of it is in the past.
     let frames = mock::frames(handle, time::now_ms() - 60_000);
     let mut tracker = Tracker::new();
-    tracker.set_privacy(Privacy { location: true, vitals: true });
+    tracker.set_privacy(Privacy { location: true, vitals: true, crime_stat: true });
     for part in frames.chunks(FRAMES_PER_UPLOAD) {
         let events: Vec<_> = part.iter().flat_map(|frame| tracker.absorb(frame)).collect();
         println!(

@@ -3,6 +3,7 @@
 import { PARTS } from './components.js';
 import { h } from './dom.js';
 import { drawShip } from './drawn-ship.js';
+import { shapeFromFolder } from './folder.js';
 import { isLit, lamp, ship } from './frame.js';
 import { HologramDrawing } from './gl.js';
 import { systemsOf } from './systems.js';
@@ -298,10 +299,11 @@ export function broken() {
 }
 
 const drawings = new WeakMap();
-/** The drawing of a ship, made once. */
+/** The drawing of a ship. It is made once, and again when a model from your own folder comes or goes. */
 export function drawingFor(layout) {
-  if (!drawings.has(layout)) drawings.set(layout, drawShip(layout));
-  return drawings.get(layout);
+  const model = shapeFromFolder(layout);
+  if (drawings.get(layout)?.model !== model) drawings.set(layout, { model, drawing: drawShip(layout, model) });
+  return drawings.get(layout).drawing;
 }
 
 const small = stage('small hologram', {

@@ -60,6 +60,7 @@ pub struct Settings {
     pub share_mode: ShareMode,
     pub share_location: bool,
     pub share_vitals: bool,
+    pub share_crime_stat: bool,
     pub import_blueprints: bool,
     pub import_kills: bool,
     /// The name of the op that is live now, if there is one.
@@ -83,6 +84,7 @@ impl Settings {
             },
             share_location: on("share_location"),
             share_vitals: on("share_vitals"),
+            share_crime_stat: on("share_crime_stat"),
             import_blueprints: on("import_blueprints"),
             import_kills: on("import_kills"),
             live_op: v["live_op"]
@@ -105,7 +107,7 @@ impl Settings {
     }
 
     pub fn privacy(&self) -> Privacy {
-        Privacy { location: self.share_location, vitals: self.share_vitals }
+        Privacy { location: self.share_location, vitals: self.share_vitals, crime_stat: self.share_crime_stat }
     }
 
     /// One line that tells the member what is being sent.

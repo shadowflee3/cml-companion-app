@@ -11,11 +11,12 @@ const FOR_A_JUMP = ['v_starmap', 'v_toggle_qdrive_engagement'];
 
 function source() {
   const news = orgNews();
+  const crews = fromShips(news?.ships ?? []);
   return {
     you: fromFrame(you.frame),
     note: obstacle()?.more ?? 'Your ship shows here once you’re in the game.',
     dangers: news?.dangers && fromReports(news.dangers),
-    people: fromShips(news?.ships ?? []),
+    people: news?.mates ?? (crews.length ? crews : undefined),
     keys: [readyLine(), keys(FOR_A_JUMP), lastAnswer()],
   };
 }

@@ -15,7 +15,7 @@ const layouts = new Map();
 async function load() {
   list = [];
   try {
-    const answer = await fetch('/ships.json');
+    const answer = await fetch(new URL('ships.json', import.meta.url));
     list = await answer.json();
     layouts.clear();
     update();

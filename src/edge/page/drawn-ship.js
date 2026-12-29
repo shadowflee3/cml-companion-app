@@ -1,5 +1,5 @@
-// A ship in its own shape: Sokren's hand-made drawing (drawing.js), with the ship's systems inside. The drawing shows
-// the guns and the engines. Where the other parts sit isn't in it, so they go where such parts usually are, on the side
+// A ship in its own shape, with the ship's systems inside: Sokren's hand-made drawing (drawing.js), or a model from the
+// member's own folder (folder.js). Sokren's drawings show the guns and the engines. Where the other parts sit isn't in it, so they go where such parts usually are, on the side
 // that the ship's data says, and always inside the hull.
 import { COMPONENTS, USUAL_PLACES, alongOf, heightOf, partNumber, sideOf, spread } from './components.js';
 import { drawingOf, shapeOf } from './drawing.js';
@@ -13,12 +13,13 @@ const WEAPONS = partNumber('weapons');
 const ONE_GUN = 0.09;
 
 /**
- * Gives the triangles and lines of the hull and of everything else, and `spots`: where each part sits, for the labels
+ * Draws a ship in the shape `own` if there is one, else as Sokren drew it, else as our schematic. Gives the triangles and lines of the hull and of everything else, and `spots`: where each part sits, for the labels
  * and for a tap. All of it fits in a ball of size 1. x points to the left, y up and z to the front.
  */
-export function drawShip(ship) {
-  const drawing = drawingOf(ship.class_name ?? '');
-  return drawing ? new Drawn(ship, shapeOf(drawing)).finish() : drawSchematic(ship);
+export function drawShip(ship, own = null) {
+  const drawing = own ? null : drawingOf(ship.class_name ?? '');
+  const shape = own ?? (drawing && shapeOf(drawing));
+  return shape ? new Drawn(ship, shape).finish() : drawSchematic(ship);
 }
 
 class Drawn {
@@ -30,7 +31,7 @@ class Drawn {
     this.ship = ship;
     this.shape = shape;
     this.length = shape.half[2] * 2;
-    this.room = new Room(shape.hull.triangles, shape.half);
+    this.room = new Room(shape.hull.triangles, shape.half, shape.isShell);
     this.body = this.room.body();
     this.#engines();
     this.#smallEngines();

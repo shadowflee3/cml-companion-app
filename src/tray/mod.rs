@@ -82,7 +82,7 @@ struct Ui {
     introduced: bool,
     /// What the session shows to the Edge screen.
     stage: Arc<Stage>,
-    /// Serves the Edge screen while it is on.
+    /// Keeps the way to the Edge screen open while it is on.
     edge: Option<tokio::task::JoinHandle<()>>,
 }
 

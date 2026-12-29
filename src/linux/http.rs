@@ -1,22 +1,14 @@
-//! The very small web server behind the Edge screen. It listens on 127.0.0.1, and knows the files of the page and three
-//! addresses with data. On Linux, the app's window uses the same parts (linux/window.rs).
+//! The very small web server behind the app's window on Linux (window.rs). It listens on 127.0.0.1 only.
 
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
-
-use super::org::Org;
-use super::{page, Listener, Reading, Stage};
-use crate::chat::{Chat, Spot};
-use crate::config::Config;
 
 /// Most connections at a time. A browser opens up to six for one screen.
 const MAX_CONNECTIONS: usize = 16;
@@ -27,76 +19,6 @@ const PATIENCE: Duration = Duration::from_secs(5);
 
 /// The first byte of a browser that wants to talk https.
 const START_OF_HTTPS: u8 = 0x16;
-
-/// Everything that the answer to a request needs.
-struct Desk {
-    stage: Arc<Stage>,
-    org: Org,
-    chat: Chat,
-    key: String,
-    port: u16,
-    on_https: fn(),
-    was_https_told: AtomicBool,
-}
-
-impl Desk {
-    /// The exact position of the member: `text` is the game's answer that they pasted, and without it the app asks the
-    /// game. The error is a word that the page has a text for (spot.js).
-    async fn spot(&self, text: Option<&str>) -> Result<Spot, &'static str> {
-        if let Some(text) = text {
-            return Spot::read(text).ok_or("not_a_spot");
-        }
-        match self.stage.chat_problem() {
-            Some(problem) => Err(problem),
-            None => self.chat.ask().await,
-        }
-    }
-
-    /// "Check where I am" gives the position to the page, and it stays on this PC. "Send my spot" sends it to CML.tools.
-    async fn answer_spot(&self, ask: &Value) -> Value {
-        if ask["what"] == "end" {
-            return json!({ "status": self.org.end_spot().await });
-        }
-        let spot = match self.spot(ask["text"].as_str()).await {
-            Ok(spot) => spot,
-            Err(problem) => return json!({ "status": problem }),
-        };
-        match ask["what"].as_str() {
-            Some("check") => json!({ "status": "ok", "x": spot.x, "y": spot.y, "z": spot.z }),
-            Some("send") => {
-                let here = self.stage.here().unwrap_or_default();
-                json!({ "status": self.org.send_spot(spot, &here).await })
-            }
-            _ => json!({ "status": "not_allowed" }),
-        }
-    }
-
-    async fn answer_danger(&self, ask: &Value) -> Value {
-        let status = if ask["end"].is_string() {
-            self.org.end_danger(&ask["end"]).await
-        } else {
-            self.org.report_danger(&ask["kind"], &self.stage.here().unwrap_or_default()).await
-        };
-        json!({ "status": status })
-    }
-}
-
-/// Serves the Edge screen until this is dropped. That also closes every connection. `on_https` is called once, when a
-/// browser wants the page with https. No browser would accept a certificate for this PC, so all it shows is an error of
-/// its own, and only the app can say what to do.
-pub async fn serve(listener: TcpListener, stage: Arc<Stage>, key: String, config: Config, on_https: fn()) {
-    let port = listener.local_addr().map_or(super::PORT, |address| address.port());
-    let desk = Arc::new(Desk {
-        stage,
-        org: Org::new(&config),
-        chat: Chat::default(),
-        key,
-        port,
-        on_https,
-        was_https_told: AtomicBool::new(false),
-    });
-    accept_all(listener, move |socket| answer(socket, desk.clone())).await;
-}
 
 /// Answers every connection until this is dropped.
 pub async fn accept_all<F>(listener: TcpListener, answer: impl Fn(TcpStream) -> F)
@@ -211,62 +133,6 @@ impl Request {
     pub fn has_key(&self, key: &str) -> bool {
         // Hashes, so that the time this takes says nothing about the key.
         self.header("x-cml-key").is_some_and(|given| Sha256::digest(given) == Sha256::digest(key))
-    }
-}
-
-async fn answer(mut socket: TcpStream, desk: Arc<Desk>) -> std::io::Result<()> {
-    let request = match Request::arrive(&mut socket).await {
-        Ok(request) => request,
-        Err(NoRequest::Nothing) => return Ok(()),
-        Err(NoRequest::Https) => {
-            if !desk.was_https_told.swap(true, Ordering::Relaxed) {
-                (desk.on_https)();
-            }
-            return Ok(());
-        }
-        Err(NoRequest::Unreadable) => {
-            return send(&mut socket, "400 Bad Request", "text/plain", "", "Not understood.").await;
-        }
-    };
-    if !request.is_for_this_pc(desk.port) {
-        return send(&mut socket, "403 Forbidden", "text/plain", "", "Not here.").await;
-    }
-    // The files hold no data of the member's, so they need no key.
-    if let ("GET", Some(file)) = (request.method.as_str(), page::file(&request.path)) {
-        return send(&mut socket, "200 OK", file.kind, page::POLICY, file.bytes).await;
-    }
-    if !request.is_ours(desk.port) || !request.has_key(&desk.key) {
-        let text = "This link doesn't fit any more. Copy a new one from the app's tray menu.";
-        return send_json(&mut socket, "401 Unauthorized", &json!({ "message": text, "status": "wrong_key" })).await;
-    }
-    let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
-    match (request.method.as_str(), request.path.as_str()) {
-        ("GET", "/live") => stream(&mut socket, &desk.stage).await,
-        ("GET", "/org") => send_json(&mut socket, "200 OK", &desk.org.news(desk.stage.here()).await).await,
-        ("POST", "/org") => send_json(&mut socket, "200 OK", &desk.org.answer_call(&body).await).await,
-        ("POST", "/press") => {
-            let action = body["action"].as_str().unwrap_or_default();
-            let hold = body["hold"].as_u64().and_then(|ms| u32::try_from(ms).ok());
-            let status = desk.stage.press(action, hold).await;
-            send_json(&mut socket, "200 OK", &json!({ "status": status })).await
-        }
-        ("POST", "/spot") => send_json(&mut socket, "200 OK", &desk.answer_spot(&body).await).await,
-        ("POST", "/danger") => send_json(&mut socket, "200 OK", &desk.answer_danger(&body).await).await,
-        _ => send(&mut socket, "404 Not Found", "text/plain", "", "Not here.").await,
-    }
-}
-
-/// Sends readings, one line of JSON each, until the page goes away.
-async fn stream(socket: &mut TcpStream, stage: &Stage) -> std::io::Result<()> {
-    start_stream(socket).await?;
-    let mut listener = Listener::new(stage);
-    let mut before: Option<Reading> = None;
-    let (mut reading, mut events) = (stage.reading(), Vec::new());
-    loop {
-        write(socket, reading.line(before.as_ref(), &events).as_bytes()).await?;
-        let next = listener.next_reading(stage, &reading).await;
-        events = next.1;
-        before = Some(std::mem::replace(&mut reading, next.0));
     }
 }
 

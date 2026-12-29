@@ -9,9 +9,9 @@ const MAX_LINE: usize = 70;
 const AUTOSTART: &str = "Start with Windows";
 #[cfg(target_os = "linux")]
 const AUTOSTART: &str = "Start when I sign in";
-/// There is no iCUE for Linux, so there is only a link there. The app's window shows it, with a Copy button.
+/// On Linux, the app's window shows the link, with a Copy button.
 #[cfg(windows)]
-const EDGE_LINK: &str = "Copy link for a browser";
+const EDGE_LINK: &str = "Copy Edge screen link";
 #[cfg(target_os = "linux")]
 const EDGE_LINK: &str = "Show Edge screen link";
 
@@ -25,8 +25,6 @@ pub enum Action {
     ImportBlueprints,
     Pair,
     ToggleEdgeScreen,
-    #[cfg(windows)]
-    EdgeCode,
     EdgeLink,
     /// Copy the app to its place and add it to the desktop's list of apps. On Windows the setup file does this.
     #[cfg(target_os = "linux")]
@@ -92,10 +90,8 @@ pub fn items(facts: Facts) -> Vec<Item> {
             Item::Do(Action::ImportBlueprints, "Import blueprints from game log now".into())
         });
         items.push(Item::Separator);
-        items.push(Item::Switch(Action::ToggleEdgeScreen, "Edge screen on this PC", config.edge_page));
-        if config.edge_page {
-            #[cfg(windows)]
-            items.push(Item::Do(Action::EdgeCode, "Copy code for iCUE".into()));
+        items.push(Item::Switch(Action::ToggleEdgeScreen, "Edge screen through cml.tools", config.edge_relay));
+        if config.edge_relay {
             items.push(Item::Do(Action::EdgeLink, EDGE_LINK.into()));
         }
     } else {

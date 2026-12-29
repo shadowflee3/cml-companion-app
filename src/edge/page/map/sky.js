@@ -1,15 +1,23 @@
-// The picture of the map: one canvas, which is only drawn again when something changed. You turn it with a drag, and zoom
-// with the wheel or two fingers. Everything stands where it is in the game, but planets and moons are drawn bigger than
+// The picture of the map: one canvas, which is only drawn again when something changed. A drag moves
+// it. The right button or two fingers turn it, and the wheel or a pinch zooms. Everything stands where it is in the game, but planets and moons are drawn bigger than
 // they are, or you wouldn't see them.
 import { distance } from './places.js';
 import { circle, dice, drawBall, drawStar, lookOf } from './look.js';
 
 const COLOURS = {
   text: '#f3f1ec', muted: '#b3bac4', line: '#343942', calm: '#93a7ba', gold: '#e6b655', bad: '#ff7a6b', back: '#111316',
+  mate: '#8cc4ff', onMate: '#0d1b2b',
 };
 const RAD = Math.PI / 180;
 const YAW = -20 * RAD;
 const MOVE_MS = 650;
+/** How far a drag of one pixel turns it. */
+const TURN = { yaw: 0.0065, pitch: 0.005 };
+/** The keys that move it, and which way the view goes. */
+const KEYS = {
+  ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+  KeyA: [-1, 0], KeyD: [1, 0], KeyW: [0, -1], KeyS: [0, 1],
+};
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const mix = (a, b, part) => a + (b - a) * part;
@@ -22,22 +30,25 @@ export const shortName = ({ name }) => /^([A-Z]{3}-L\d) /.exec(name)?.[1] ?? nam
 const RANK = { star: 9, planet: 2, city: 3, moon: 4, gateway: 3, station: 5, outpost: 6, asteroid: 8, relay: 8 };
 
 /** What of a scene is in the picture. The same again needs no new drawing, and that saves nearly all of the work. */
-function keyOf({ ways, shown, ship, dangers, people, covers }) {
+function keyOf({ ways, shown, ship, dangers, mates, covers }) {
   const id = (place) => place?.id ?? null;
   return JSON.stringify([
     ways.map(({ way, isMain, now }) => [isMain, now, id(way.from), way.jumps.map(({ to }) => id(to))]),
     id(shown),
     ship && [id(ship.place), id(ship.from), id(ship.to), Math.round((ship.part ?? 0) * 500)],
     dangers.map(({ place, what, isMaybe }) => [id(place), what, isMaybe]),
-    [...people].map(([place, names]) => [id(place), names]),
+    mates.map(({ name, place, from, to, part }) => [name, id(place), from && [id(from), id(to), Math.round(part * 500)]]),
     covers.map(({ x, y, wide, high }) => [x, y, wide, high].map(Math.round)),
   ]);
 }
 
 export class Sky {
-  /** `onPick` gets the place that was tapped, or null. `onView` is called when the picture shows something else. */
-  constructor(canvas, places, { onPick, onView }) {
-    Object.assign(this, { canvas, places, onPick, onView });
+  /**
+   * `onPick` gets the place that was tapped, or null. `onView` is called when the picture shows something else, and
+   * `onReset` when somebody wants the start view back.
+   */
+  constructor(canvas, places, { onPick, onView, onReset }) {
+    Object.assign(this, { canvas, places, onPick, onView, onReset });
     this.pen = canvas.getContext('2d');
     this.width = 0;
     this.height = 0;
@@ -50,9 +61,14 @@ export class Sky {
     this.scale = 1e5;
     this.yaw = YAW;
     this.pitch = 50 * RAD;
-    this.scene = { ways: [], dangers: [], people: new Map() };
+    this.scene = { ways: [], dangers: [], mates: [] };
     this.drawn = [];
     this.move = null;
+    /** Moved, turned or zoomed by hand since the map last went somewhere by itself. */
+    this.isMoved = false;
+    /** For a screen where one finger is all there is: a drag then turns it. */
+    this.isTurning = false;
+    this.held = new Set();
     this.listen();
   }
 
@@ -89,6 +105,7 @@ export class Sky {
     requestAnimationFrame((at) => {
       this.isAsked = false;
       if (this.move) this.step(at);
+      if (this.held.size) this.glide(at);
       if (this.width) this.draw();
     });
   }
@@ -189,6 +206,7 @@ export class Sky {
     const centre = { x: to.centre.x, y: to.centre.y, z: to.centre.z };
     const high = distance(from.centre, centre) / (Math.max(from.scale, to.scale) * Math.max(200, this.width));
     this.move = { from, to: { ...to, centre, yaw: from.yaw + turn }, high: Math.max(0, Math.log(high * 1.6)), start: null };
+    this.isMoved = false;
     if (isJump || isStill || !this.width) this.finish();
     this.onView();
     this.redraw();
@@ -217,6 +235,61 @@ export class Sky {
     if (this.move) this.redraw();
   }
 
+  /** From here on the view is where you put it, until the map goes somewhere again. */
+  byHand() {
+    this.move = null;
+    if (!this.isMoved) {
+      this.isMoved = true;
+      this.onView();
+    }
+    this.redraw();
+  }
+
+  /** Moves the picture by this many pixels, flat over the plane of the system. */
+  pan(right, down) {
+    const { yaw, pitch, scale, centre } = this;
+    const [x, away] = [-right * scale, (down * scale) / Math.sin(pitch)];
+    centre.x += x * Math.cos(yaw) + away * Math.sin(yaw);
+    centre.y += away * Math.cos(yaw) - x * Math.sin(yaw);
+    this.stayNear();
+    this.byHand();
+  }
+
+  /** You can't get lost: the middle stays between the places that belong to what you look at. */
+  stayNear() {
+    const { centre, body } = this;
+    const around = body ?? this.places.star(this.system);
+    const far = body ? Math.max(this.spread(body), body.radius) * 1.3 : this.edge();
+    const away = distance(centre, around);
+    if (away <= far) return;
+    for (const axis of ['x', 'y', 'z']) centre[axis] = mix(around[axis], centre[axis], far / away);
+  }
+
+  /** How far the furthest place of the system is from its star. */
+  edge() {
+    const star = this.places.star(this.system);
+    return Math.max(...this.places.all.filter(({ system }) => system === this.system).map((place) => distance(place, star)));
+  }
+
+  turnBy(yaw, pitch) {
+    this.yaw += yaw;
+    this.pitch = clamp(this.pitch + pitch, 8 * RAD, 88 * RAD);
+    this.byHand();
+  }
+
+  /** Goes on for as long as you hold a key. */
+  glide(at) {
+    const ms = Math.min(50, at - (this.glided ?? at));
+    this.glided = at;
+    let [right, down] = [0, 0];
+    for (const code of this.held) {
+      right += KEYS[code][0];
+      down += KEYS[code][1];
+    }
+    if (this.isShift) this.turnBy(-right * ms * 0.0016, -down * ms * 0.0012);
+    else this.pan(-right * ms * 0.55 * this.unit, -down * ms * 0.55 * this.unit);
+  }
+
   zoom(factor, near = null) {
     this.move = null;
     const whole = this.systemScale();
@@ -231,16 +304,20 @@ export class Sky {
       }
     }
     if (factor < 1) {
-      // Zooming in goes to what is under the pointer.
-      const found = near && this.near(near.x, near.y, 90 * this.unit, ({ isBody, kind }) => isBody && kind !== 'star');
+      // Zooming in on a planet or a moon opens it.
+      const found = near && this.near(near.x, near.y, 45 * this.unit, ({ isBody, kind }) => isBody && kind !== 'star');
       if (found && found !== this.body && (!this.body || found.parent === this.body)) {
         this.showBody(found);
         return;
       }
     }
+    // What is under the pointer stays there.
+    const { x, y } = this.middle;
+    const part = near ? 1 - this.scale / next : 0;
     this.scale = next;
+    if (part) this.pan((near.x - x) * part, (near.y - y) * part);
+    else this.byHand();
     this.onView();
-    this.redraw();
   }
 
   /** From the game's axes to the screen: right, down, and `depth` towards you. */
@@ -314,15 +391,22 @@ export class Sky {
     }
   }
 
-  /** The jump points are far out. In the picture of the whole system they stand at its edge, in their own direction. */
+  /**
+   * The jump points are far out. In the picture of the whole system they stand at its edge, in their own direction from the
+   * star. Closer in they are where they really are.
+   */
   pullIn(at) {
-    if (this.body || this.scale < this.systemScale() * 0.7) return;
+    const whole = this.systemScale();
+    const part = this.body ? 0 : clamp((this.scale / whole - 0.5) / 0.25, 0, 1);
+    if (!part) return;
+    const star = this.point(this.places.star(this.system));
     const { x, y } = this.middle;
     const [wide, high] = [x - 62 * this.unit, y - 78 * this.unit];
-    const over = Math.max(Math.abs(at.x - x) / wide, Math.abs(at.y - y) / high);
+    const over = (Math.max(Math.abs(at.x - star.x) / wide, Math.abs(at.y - star.y) / high) * this.scale) / whole;
     if (over <= 1) return;
-    at.x = x + (at.x - x) / over;
-    at.y = y + (at.y - y) / over;
+    const less = mix(1, over, part);
+    at.x = star.x + (at.x - star.x) / less;
+    at.y = star.y + (at.y - star.y) / less;
   }
 
   /** Where to draw something that is at a place: on it, or on the planet that it is folded into. */
@@ -341,7 +425,7 @@ export class Sky {
     this.drawn = [];
     pen.clearRect(0, 0, width, height);
     this.drawStars();
-    const { ways, shown, ship, dangers, people } = this.scene;
+    const { ways, shown, ship, dangers, mates } = this.scene;
     const here = this.places.all.filter(({ system }) => system === this.system);
     const used = new Set([shown, ...ways.flatMap(({ way }) => way.jumps.flatMap(({ from, to }) => [from, to]))]);
     const star = this.places.star(this.system);
@@ -361,6 +445,7 @@ export class Sky {
     for (const body of bodies) this.drawBody(body);
     for (const place of seen) if (!place.isBody) this.drawDot(place, used.has(place));
     for (const each of ways) if (each.isMain) this.drawStops(each);
+    const crowds = this.drawMates(mates);
     if (ship) this.drawShip(ship);
 
     // From far away only the big places have their names, or there would be nothing but names.
@@ -369,16 +454,23 @@ export class Sky {
     const rank = (place) => (place === shown ? 0 : used.has(place) ? 1 : RANK[place.kind]);
     const isTold = (danger) => danger.place?.system === this.system;
     for (const danger of dangers.filter(isTold)) this.write(this.mark(danger.place), danger.what, { colour: COLOURS.bad, isBold: true });
+    // Org mates come after the planets, cities and what you look at, and before the rest.
+    let isWritten = false;
+    const tellMates = () => {
+      if (!isWritten) for (const crowd of crowds) this.writeMates(crowd);
+      isWritten = true;
+    };
     for (const place of seen.sort((a, b) => rank(a) - rank(b))) {
+      if (rank(place) > RANK.city) tellMates();
       const isMain = place === shown || used.has(place);
-      const names = people.get(place);
-      if (place.kind === 'star' || (isSmall(place) && !isMain && !names)) continue;
+      const isWithMates = crowds.some(({ on }) => on === place);
+      if (place.kind === 'star' || (isSmall(place) && !isMain && !isWithMates)) continue;
       if (place.kind === 'outpost' && !isMain && place.parent.radius / this.scale < 150 * this.unit) continue;
       const at = this.spot(place);
       const colour = isMain || place.isBody || place.kind === 'city' ? COLOURS.text : COLOURS.muted;
       this.write(at, shortName(place), { colour, isBold: isMain || place.kind === 'planet', alpha: at.seen, isMust: place === shown });
-      if (names) this.write(at, names, { colour: COLOURS.calm, alpha: at.seen });
     }
+    tellMates();
   }
 
   /** A few faint stars behind it all. They stay where they are. */
@@ -543,6 +635,85 @@ export class Sky {
     for (const [at, isNext] of marks) this.halo(at, isNext ? COLOURS.gold : '#e6b65599');
   }
 
+  /**
+   * Org mates: a blue badge beside their place, with how many they are, and a blue arrow for who jumps. Places that are
+   * folded into a planet count for that planet, and badges that would touch become one. Gives what to write beside each.
+   */
+  drawMates(mates) {
+    const { pen, unit } = this;
+    const crowds = [];
+    for (const { name, place, from, to, part } of mates) {
+      let at = null;
+      if (from && from.system === this.system) {
+        const [a, b] = [this.mark(from), this.mark(to)];
+        at = { x: mix(a.x, b.x, part), y: mix(a.y, b.y, part), on: null, heading: Math.atan2(b.x - a.x, a.y - b.y) };
+      } else if (place?.system === this.system) {
+        const spot = this.mark(place);
+        // On the right, or on the left when there is no room for the names.
+        const side = spot.x > this.width - 110 * unit ? -1 : 1;
+        at = { x: spot.x + side * (spot.radius + 10 * unit), y: spot.y, on: spot.place, heading: null };
+      }
+      if (!at) continue;
+      const near = crowds.find((o) => (o.heading === null) === (at.heading === null) && Math.hypot(o.x - at.x, o.y - at.y) < 19 * unit);
+      if (near) near.names.push(name);
+      else crowds.push({ ...at, radius: 9 * unit, names: [name] });
+    }
+    for (const crowd of crowds) {
+      const { x, y, radius, heading, names } = crowd;
+      pen.fillStyle = COLOURS.back;
+      if (heading === null) {
+        circle(pen, x, y, radius + 2 * unit);
+        pen.fillStyle = COLOURS.mate;
+        circle(pen, x, y, radius);
+        pen.fillStyle = COLOURS.onMate;
+        if (names.length > 1) {
+          pen.font = `700 ${(names.length > 9 ? 11 : 13) * unit}px ${this.font}`;
+          pen.textAlign = 'center';
+          pen.textBaseline = 'middle';
+          pen.fillText(names.length, x, y + unit * 0.5);
+        } else {
+          circle(pen, x, y - 2.8 * unit, 2.7 * unit);
+          pen.beginPath();
+          pen.arc(x, y + 5.4 * unit, 4.6 * unit, Math.PI, 0);
+          pen.fill();
+        }
+        // A tap on the badge is a tap on the place.
+        this.drawn.push({ x, y, radius, place: crowd.on });
+      } else this.arrow(crowd, 9 * unit, COLOURS.mate);
+      this.boxes.push({ x: x - radius, y: y - radius, wide: radius * 2, high: radius * 2 });
+    }
+    return crowds;
+  }
+
+  /** The names, or only how many when there is no room or there are more than three. The badge stays in any case. */
+  writeMates({ names, ...at }) {
+    const look = { colour: COLOURS.mate, isBold: true, isUp: true };
+    const many = `${names.length} org mates`;
+    if (names.length > 3) this.write(at, many, look);
+    else if (!this.write(at, names.join(', '), look) && names.length > 1) this.write(at, many, look);
+  }
+
+  /** A ship seen from above, that points to where it goes. */
+  arrow({ x, y, heading }, size, colour) {
+    const { pen, unit } = this;
+    pen.save();
+    pen.translate(x, y);
+    pen.rotate(heading);
+    pen.beginPath();
+    pen.moveTo(0, -size);
+    pen.lineTo(size * 0.78, size * 0.85);
+    pen.lineTo(0, size * 0.45);
+    pen.lineTo(-size * 0.78, size * 0.85);
+    pen.closePath();
+    pen.lineJoin = 'round';
+    pen.strokeStyle = COLOURS.back;
+    pen.lineWidth = 5 * unit;
+    pen.stroke();
+    pen.fillStyle = colour;
+    pen.fill();
+    pen.restore();
+  }
+
   /** `ship` is { place } or { from, to, part }, with part from 0 to 1 while you jump. */
   drawShip({ place, from, to, part }) {
     const { pen, unit } = this;
@@ -560,29 +731,14 @@ export class Sky {
     const size = 11 * unit;
     pen.fillStyle = '#e6b65533';
     circle(pen, at.x, at.y, size * 1.45);
-    pen.save();
-    pen.translate(at.x, at.y);
-    pen.rotate(heading);
-    pen.beginPath();
-    pen.moveTo(0, -size);
-    pen.lineTo(size * 0.78, size * 0.85);
-    pen.lineTo(0, size * 0.45);
-    pen.lineTo(-size * 0.78, size * 0.85);
-    pen.closePath();
-    pen.lineJoin = 'round';
-    pen.strokeStyle = COLOURS.back;
-    pen.lineWidth = 5 * unit;
-    pen.stroke();
-    pen.fillStyle = COLOURS.gold;
-    pen.fill();
-    pen.restore();
+    this.arrow({ ...at, heading }, size, COLOURS.gold);
     this.boxes.push({ x: at.x - size, y: at.y - size, wide: size * 2, high: size * 2 });
     this.write({ ...at, radius: size }, 'You', { colour: COLOURS.gold, isBold: true, isMust: true, isUp: true });
   }
 
-  /** Writes a name where there is room: under it, beside it or over it. Without room it stays off, unless it `isMust`. */
+  /** Writes a name where there is room: under it, beside it or over it. Without room it stays off, unless it `isMust`. Says whether it is there. */
   write(at, text, { colour, isBold = false, alpha = 1, isMust = false, isUp = false }) {
-    if (alpha < 0.4 || at.x < 0 || at.y < 0 || at.x > this.width || at.y > this.height) return;
+    if (alpha < 0.4 || at.x < 0 || at.y < 0 || at.x > this.width || at.y > this.height) return false;
     const { pen, unit } = this;
     const size = 15 * unit;
     pen.font = `${isBold ? 700 : 500} ${size}px ${this.font}`;
@@ -601,7 +757,7 @@ export class Sky {
       this.boxes.every((o) => box.x > o.x + o.wide || o.x > box.x + wide || box.y > o.y + o.high || o.y > box.y + high) &&
       !this.isOnBall(box, wide, high, at);
     const found = spots.find(isFree) ?? (isMust ? spots[0] : null);
-    if (!found) return;
+    if (!found) return false;
     this.boxes.push({ ...found, wide, high });
     pen.globalAlpha = alpha;
     pen.textAlign = 'left';
@@ -613,6 +769,7 @@ export class Sky {
     pen.fillStyle = colour;
     pen.fillText(text, found.x, found.y);
     pen.globalAlpha = 1;
+    return true;
   }
 
   /** Names stay off the small planets and moons, but may stand on a big one. */
@@ -642,20 +799,33 @@ export class Sky {
     const { canvas } = this;
     const fingers = new Map();
     let moved = 0;
+    /** Where one finger was when the picture last followed it. */
+    let last = null;
+    let isTurn = false;
     let apart = 0;
+    let hand = null;
     const at = (event) => {
       const box = canvas.getBoundingClientRect();
       return { x: event.clientX - box.left, y: event.clientY - box.top };
     };
-    const between = () => {
+    /** Two fingers: the middle between them, how far apart they are, and the angle. */
+    const both = () => {
       const [a, b] = [...fingers.values()];
-      return Math.hypot(a.x - b.x, a.y - b.y);
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, apart: Math.hypot(a.x - b.x, a.y - b.y), angle: Math.atan2(b.y - a.y, b.x - a.x) };
     };
     canvas.onpointerdown = (event) => {
       canvas.setPointerCapture?.(event.pointerId);
       fingers.set(event.pointerId, at(event));
-      if (fingers.size === 1) moved = 0;
-      else apart = between();
+      if (fingers.size === 1) {
+        moved = 0;
+        last = at(event);
+        isTurn = this.isTurning || event.button === 2 || event.shiftKey;
+      } else {
+        // Not a tap any more, whatever comes next.
+        moved = Infinity;
+        hand = both();
+        ({ apart } = hand);
+      }
     };
     canvas.onpointermove = (event) => {
       const before = fingers.get(event.pointerId);
@@ -667,27 +837,34 @@ export class Sky {
       fingers.set(event.pointerId, now);
       moved += Math.hypot(now.x - before.x, now.y - before.y);
       if (fingers.size > 1) {
-        const next = between();
-        if (Math.abs(Math.log(next / apart)) > 0.04) {
-          const [a, b] = [...fingers.values()];
-          this.zoom(apart / next, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-          apart = next;
+        const next = both();
+        const twist = Math.atan2(Math.sin(next.angle - hand.angle), Math.cos(next.angle - hand.angle));
+        this.turnBy((next.x - hand.x) * TURN.yaw - twist, (next.y - hand.y) * TURN.pitch);
+        hand = next;
+        if (Math.abs(Math.log(next.apart / apart)) > 0.04) {
+          this.zoom(apart / next.apart, next);
+          ({ apart } = next);
         }
         return;
       }
       if (moved < 7 * this.unit) return;
-      this.move = null;
-      this.yaw += (now.x - before.x) * 0.0065;
-      this.pitch = clamp(this.pitch + (now.y - before.y) * 0.005, 8 * RAD, 88 * RAD);
-      this.redraw();
+      canvas.style.cursor = 'grabbing';
+      const [right, down] = [now.x - last.x, now.y - last.y];
+      last = now;
+      if (isTurn) this.turnBy(right * TURN.yaw, down * TURN.pitch);
+      else this.pan(right, down);
     };
     canvas.onpointerup = (event) => {
       const place = fingers.get(event.pointerId);
-      const wasOne = fingers.size === 1;
+      const isTap = place && fingers.size === 1 && moved < 7 * this.unit && event.button !== 2;
       fingers.delete(event.pointerId);
-      if (place && wasOne && moved < 7 * this.unit) this.onPick(this.near(place.x, place.y, 24 * this.unit));
+      // The finger that stays goes on from where it is.
+      [last] = fingers.values();
+      canvas.style.cursor = 'grab';
+      if (isTap) this.onPick(this.near(place.x, place.y, 24 * this.unit));
     };
     canvas.onpointercancel = (event) => fingers.delete(event.pointerId);
+    canvas.oncontextmenu = (event) => event.preventDefault();
     canvas.addEventListener(
       'wheel',
       (event) => {
@@ -696,6 +873,34 @@ export class Sky {
       },
       { passive: false },
     );
+    this.listenToKeys();
+  }
+
+  listenToKeys() {
+    const { canvas, held } = this;
+    const letGo = () => {
+      held.clear();
+      this.glided = undefined;
+    };
+    canvas.tabIndex = 0;
+    canvas.onkeydown = (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      this.isShift = event.shiftKey;
+      if (KEYS[event.code]) {
+        held.add(event.code);
+        this.redraw();
+      } else if (event.key === '+' || event.key === '=') this.zoom(0.7);
+      else if (event.key === '-') this.zoom(1.4);
+      else if (event.key === '0' || event.key === 'Home') this.onReset();
+      else return;
+      event.preventDefault();
+    };
+    canvas.onkeyup = (event) => {
+      this.isShift = event.shiftKey;
+      held.delete(event.code);
+      if (!held.size) letGo();
+    };
+    canvas.onblur = letGo;
   }
 }
 

@@ -153,7 +153,7 @@ function nothingHere(group) {
 const aboutButtons = () =>
   help(
     'The buttons',
-    h('p', null, 'One tap presses one button in the game, through CML Companion on this PC.'),
+    h('p', null, 'One tap presses one button in the game, through CML Companion on your PC.'),
     h('p', null, 'A lit button is what the ship really does.'),
     h('p', null, h('b', null, 'Quick'), ' holds the ones you use most. Change Quick lets you pick them.'),
     h('p', null, 'Buttons that can hurt ask for a second tap.'),

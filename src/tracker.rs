@@ -407,7 +407,7 @@ mod tests {
 
     use super::*;
 
-    const EVERYTHING: Privacy = Privacy { location: true, vitals: true };
+    const EVERYTHING: Privacy = Privacy { location: true, vitals: true, crime_stat: true };
 
     fn flight() -> Vec<TelemetryStreamResponse> {
         crate::mock::frames("TestPilot", 1_798_000_000_000)
@@ -463,14 +463,18 @@ mod tests {
     }
 
     #[test]
-    fn money_and_crimestat_never_leave_the_pc() {
-        let mut tracker = tracker(EVERYTHING);
-        for frame in &flight() {
-            tracker.absorb(frame);
-            let status = tracker.snapshot().unwrap_or_default().to_string();
-            for secret in ["123456", "uec", "crime"] {
-                assert!(!status.contains(secret), "{secret} in {status}");
+    fn money_never_leaves_the_pc_and_crimestat_only_when_shared() {
+        for crime_stat in [true, false] {
+            let mut tracker = tracker(Privacy { crime_stat, ..EVERYTHING });
+            let mut sent = String::new();
+            for frame in &flight() {
+                tracker.absorb(frame);
+                sent += &tracker.snapshot().unwrap_or_default().to_string();
             }
+            for secret in ["123456", "uec"] {
+                assert!(!sent.contains(secret), "{secret} in {sent}");
+            }
+            assert_eq!(sent.contains("crime"), crime_stat);
         }
     }
 
