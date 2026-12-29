@@ -1,5 +1,6 @@
 # CML Companion
 
+
 [![Build](https://github.com/shadowflee3/cml-companion-app/actions/workflows/build.yml/badge.svg)](https://github.com/shadowflee3/cml-companion-app/actions/workflows/build.yml)
 
 CML Companion is a small app for members of CML, a Star Citizen org. It runs on Windows and Linux. It reads the game
@@ -38,6 +39,9 @@ tray, see [below](#on-linux).
 - **On Linux, also the list of your running programs and the folders where game launchers keep Star Citizen.** That is
   how it finds `Game.log`. Nothing of this is sent. `src/prefixes.rs` has the list of folders.
 
+- **The clipboard, for one moment:** only after you tap **Send my spot** or **Check where I am** on the Edge screen, for
+  the position that the game puts there.
+
 It doesn't read the game's memory or ask for your RSI password. It never does anything in the game by itself. The only
 way it can press something is a button that you touch on the Edge screen, described below. That is off until you turn it
 on.
@@ -52,15 +56,26 @@ game's data field by field.
 |---|---|
 | A pairing request with your PC's name and the app version | When the pairing window opens. It opens by itself if you start the app before you have paired |
 | A request for your sharing settings, with this PC's token (a key that lets this PC send data as you) | Every 20 to 60 seconds, once you are paired and have entered the passphrase. Also while paused |
-| Your in-game handle, ship, seat, hull, shields, fuel, weapons, flight data, and whether you are alive, downed or dead. With the game's own "Debug Info" option on, also frame rate and ping | Only while sharing is on |
+| Your in-game handle, ship, seat, hull, shields, fuel, weapons, flight data, and whether you are alive, downed or dead. With the game's own "Debug Info" option on, also frame rate and ping | Only while sharing is on: every 5 seconds. In real time while somebody has your readings open, see below |
 | Where you are, your contract, and your game server | Only if you also tick location |
 | Health, oxygen and other body readings | Only if you also tick health |
+| Your CrimeStat | Only if you also switch on CrimeStat |
 | Blueprint names from `Game.log` | Only if you turn on blueprint import |
 | Who killed whom, with the weapon, from `Game.log`. This includes other players' names | Only while sharing is on, and only if you also turn on the kill feed |
-| A request for the address of the Edge screen, with this PC's token | Only if you turn on the Edge screen: when its page opens, and when that address stops working |
+| Everything that the game tells the app, locked so that the site can't read it, for your own Edge screen | Only if you turn on the Edge screen: up to four times a second while its page is open |
+| A request for your org's op, ships and people, for the Edge screen | Only if you turn on the Edge screen: every 5 to 15 seconds while its page is open |
+| "I'm on it" for a member who needs help, or that you can't make it | Only when you touch that button on the Edge screen |
+| A danger report: the kind, the place, where you are jumping to, and your game server | Only when you touch **Report danger** on the Edge screen |
+| Your exact position, with the place, your ship and your game server | Only when you touch **Send my spot** on the Edge screen |
 | A check for a new app version | 20 seconds after the app starts, then every 6 hours. Every 5 minutes after a failed check, or while an update waits |
 
-Your aUEC balance and CrimeStat never leave your PC. Neither does the game's telemetry passphrase.
+The game's telemetry passphrase never leaves your PC. Your aUEC balance only does as a part of the locked readings for
+your own Edge screen.
+
+**In real time:** while you have your own readings open on cml.tools, the app sends up to 20 a second, which is every
+reading that the game makes. When only others look, who may see your telemetry on the site, it sends five a second.
+While nobody looks, it sends none of these. The same choices count for them as for the readings every 5 seconds: what
+you don't share isn't in them. `src/live/` is all of it. cml.tools passes them on and doesn't store them.
 
 Sharing can be "only during ops" or "whenever I play". You choose on cml.tools.
 
@@ -93,33 +108,74 @@ doesn't work for you.
 - **The game's log isn't found?** Choose the folder yourself: `cml-companion blueprints --folder <your LIVE folder>`.
 - `cml-companion help` lists what it can do without a desktop.
 
-## The Edge screen: buttons for your own ship
+## The Edge screen: your ship on a second screen
 
-Version 0.7.0 and newer can show a page on a small touch screen next to your monitor, such as a Corsair Xeneon Edge. It
-shows your org's op, live readings of your own ship, and buttons for that ship: landing gear, lights, doors, power,
-quantum jump and so on.
+You can have a page of your own on a small touch screen next to your monitor, such as a Corsair Xeneon Edge. It shows
+everything that the game tells the app, four times a second: your ship with its shields and systems, the numbers of your
+flight, your body, your contract, and whether lag comes from your PC or from the server. It has buttons for your ship:
+landing gear, lights, doors, power, quantum jump and so on. It has a star map with routes. And it shows your org's op
+and who needs help.
 
-1. Right-click the tray icon and tick **Edge screen on this PC**. The app copies a link.
-2. In iCUE, add a widget that shows a web page to your screen, and paste the link. A browser on the same PC works too.
-   There is no iCUE for Linux, so use a browser window on the touch screen there.
+1. Right-click the tray icon and tick **Edge screen through cml.tools**. The app says what the page shows and asks if
+   you want it. After your yes it copies your link. (On Linux it shows the link.)
+2. In iCUE, add a **URL** widget to your screen and paste the link. It also works in a browser, on this PC or on a
+   tablet.
 3. For the buttons, set **Game Telemetry Actions** to **Yes** in Star Citizen, on the page with the other telemetry
    options. It is off by default.
 
 What to know about it:
 
-- **It only works on this PC.** The app serves the page on `127.0.0.1`, which other devices can't reach. The link has a
-  key in it, so another website that is open on your PC can't use it either.
+- **It is off until you tick it.** Until then there is no connection for it and no reading is prepared. If you used the
+  Edge screen of version 0.7.0, tick it again after the update. The link is a new one.
+- **It goes through cml.tools, locked.** iCUE only shows pages from the internet with https. So the page comes from
+  cml.tools, and the app sends your readings there for it. Before a reading leaves this PC, the app locks it with a key
+  that is only in your link, after the `#`. A browser never sends that part of a link to a site. The site passes the
+  locked lines on, can't read them, and doesn't store them. `src/edge/seal.rs` is the lock, and `src/edge/page/relay.js`
+  the other side of it.
+- **What you still trust the site with:** the page itself comes from cml.tools. It is meant to be the page in
+  `src/edge/page/`, and your browser can show you what it got. But a site that was changed on purpose could send
+  another page, and that one could read your link. If you don't want that, leave the Edge screen off.
+- **The app opens no door on your PC for it.** It makes one connection to cml.tools and hears there if a screen is open
+  and what you touched. It sends readings only while a screen is open.
+- **Keep the link to yourself.** Whoever has it can see your readings and press your buttons. If somebody else got it,
+  untick the Edge screen and tick it again: the new link has a new key, and the old one doesn't work any more.
+- **It shows things that you may not share**, such as your health, your place and your money. Nobody without your link gets
+  them through this page.
+- **Nothing old can be used again.** The site can't make up a touch, because it doesn't have the key. The app takes
+  each one once, and only within a few seconds after a reading.
 - **One touch is one action.** Nothing is pressed by itself, on a timer, or because of what happens in the game. CIG's
   terms ask for that too.
-- **Nobody else can fly your ship.** Presses go from the page to this app to your game. They never go through cml.tools.
+- **Send my spot and Check where I am** type one command into the game's chat, on Windows only: `/showlocation`. The app
+  brings the game to the front and presses Enter, Ctrl+V and Enter. It checks before each key that the game is in front,
+  waits until you hold no key, and does nothing while a menu of the game is open. The game then copies your position to
+  the clipboard, in place of what was there. The first time, the page explains this before anything happens. You can
+  also type the command yourself and paste the answer into the page. `src/chat/typing.rs` is all of it.
+- **The way to someone** is worked out on this PC from their position and yours. On a planet or moon it is a direction,
+  a distance along the ground and how much higher or lower they are. In open space it is only a distance, in a straight
+  line. The sizes and the turning of the planets are measured by players, so expect it to be off by a few hundred
+  metres.
+- **Nobody without your link can fly your ship.** Presses go through cml.tools locked, as the readings do.
 - **Some actions are left out on purpose:** self destruct, eject, emergency exit and jettison. `src/edge/actions.rs` has
   the list of what may be pressed.
 - **Power can be switched on and off, not moved.** The game has no action yet that moves power between weapons, engines
   and shields.
-- **The page itself comes from cml.tools**, inside a frame. The app gives it your ship's readings for as long as it is
-  open, also while sharing is paused. The page shows them and doesn't send them on. [PRIVACY.md](PRIVACY.md) says more.
+- **The map doesn't fly for you.** The game takes no destination from an app. So the map says which place to pick next
+  in the game's star map, shows the two buttons you need, and goes on when the game says that you arrived.
+- **The times on the map are worked out** from your ship's quantum drive and the distance. They fitted real jumps within
+  about 3%. Getting ready before a jump is an estimate, and the trip through a jump point isn't counted. If you changed
+  the drive, the map notices it on a long jump, or you pick it yourself.
+- **Avoid pirates can't promise that.** That way stops at a quiet place first, so that you don't come in on the straight
+  lines that most ships take and where traps wait. Around danger goes round what members reported in the last hour.
+- **The see-through ship is a fan-made drawing**, by [Sokren](https://github.com/Sokren/sc-telemetry-deck), who drew the
+  ships by hand from pictures of them. No file of the game is in it, and the designs of the ships belong to Cloud
+  Imperium. The engines and guns are part of the drawing. Where the other systems sit inside is our estimate.
+- **About 40 vehicles and ships have no such drawing yet.** They get a simpler one of our own, made from facts: size,
+  engines, guns and parts. It isn't the ship's real shape.
+- **RSI's own models:** if you have the official [Fan Kit](https://robertsspaceindustries.com/en/fankit), you can load
+  the ship models from it. They stay in your browser.
 
-Untick **Edge screen on this PC** to close it. The page then stops at once.
+Untick **Edge screen through cml.tools** to close it. Every open page then stops at once. **Pause sharing** stops it
+too, until you resume.
 
 ## How to stop it
 
@@ -137,8 +193,9 @@ Untick **Edge screen on this PC** to close it. The page then stops at once.
 
 ## What it costs your PC
 
-Very little. These are measurements of 0.5.2 on one of GitHub's Windows machines, with a stand-in for the game that
-sends 20 full frames a second, as Star Citizen does. A gaming PC is faster than that machine.
+Very little. The table has measurements of 0.5.2 on one of GitHub's Windows machines, with a stand-in for the game that
+sends 20 full frames a second, as Star Citizen does. A gaming PC is faster than that machine. Version 0.5.2 sent a
+reading every 10 to 20 seconds. Since 0.8.0 it is every 5 seconds.
 
 | | Processor | Memory | Sent |
 |---|---|---|---|
@@ -149,6 +206,10 @@ sends 20 full frames a second, as Star Citizen does. A gaming PC is faster than 
 - With blueprint import on, the app reads your old game logs once after it starts. That is the only time it uses the
   disk much. It does so at the lowest priority, so the game goes first.
 - The threads that read and send data also have a lower priority than the game.
+- Version 0.8.0 was measured on a Linux server with the same stand-in: about 1% of one core while nobody looks, 3% while
+  it sends 20 readings a second, and about 50 KB a second of upload then, in a flight where every number changes all the
+  time. An open Edge screen takes about 1% as well. The browser that shows the page needs some too. While the Edge
+  screen is off, it costs nothing.
 - Turning on **Game Telemetry** makes Star Citizen itself do some work. This can't be measured without the game. To see
   it on your PC, note your frame rate in the same place three times: with Game Telemetry off, with it on, and with it on
   and this app running.
@@ -232,7 +293,7 @@ Start with these:
 | File | What it does |
 |---|---|
 | `src/settings.rs` | `may_send` says whether your settings on the site allow telemetry |
-| `src/session/mod.rs` | The main loop. `may_send` adds the pause. `upload` is the only function that sends telemetry |
+| `src/session/mod.rs` | The main loop. `may_send` adds the pause. `upload` sends the readings every 5 seconds. Apart from it, only `src/live/` and the locked Edge screen send telemetry |
 | `src/privacy.rs` | Takes private fields out of the game's data |
 | `src/tracker.rs`, `src/snapshot.rs` | Turn the game's data into events and a status |
 | `src/gamelog.rs`, `src/kills.rs`, `src/blueprints.rs` | Read blueprint and death lines from `Game.log` |
@@ -243,12 +304,19 @@ Start with these:
 | `src/priority.rs` | Lets the game and other programs go first |
 | `src/edge/mod.rs` | The Edge screen. `Stage::press` is the only function that presses something in the game |
 | `src/edge/actions.rs` | What may be pressed |
-| `src/edge/http.rs` | The small web server for that page, and who may use it |
-| `src/edge/page.js` | Runs in the page. Passes readings to it, and touches back |
+| `src/chat/` | "Send my spot": types `/showlocation` into the game's chat and reads the answer. `typing.rs` is the only file that presses keys |
+| `src/live/` | The readings in real time: when they are sent, and that only changes are |
+| `src/edge/relay.rs` | The connection to cml.tools for the Edge screen: what is sent, and what is taken from it |
+| `src/edge/seal.rs` | The lock on everything that goes through that connection |
+| `src/edge/desk.rs` | What the page may ask for |
+| `src/edge/org.rs` | Asks cml.tools for the op, ships and people that the page shows, and sends your danger reports and your spot |
+| `src/edge/page/` | The page, as cml.tools serves it. It isn't a part of the app. `relay.js` gets the readings and sends the touches; `readings.js` lists every reading |
+| `src/edge/page/drawn-ship.js` | The hologram: a drawing by Sokren (`sokren/`) with the ship's systems inside, or our own (`schematic.js`) |
+| `src/edge/page/map/` | The star map. `routes.js` finds the ways, `travel.js` works out the times, `guide.js` follows your jumps |
 | `src/desktop/` | What the tray menu offers and does, for both systems |
 | `src/tray/` | Windows: the tray icon and the two windows |
 | `src/linux/` | Linux: the tray icon, the page in the browser, installing and starting at sign-in |
-| `src/linux/window.rs` | The small web server for that page, and who may use it |
+| `src/linux/window.rs`, `src/linux/http.rs` | The small web server for that page, and who may use it |
 | `src/prefixes.rs` | Linux: where the game may be |
 
 To see what the app would send, without the game and without sending it:
@@ -257,13 +325,13 @@ To see what the app would send, without the game and without sending it:
 cargo run -- mock-payloads
 ```
 
-That prints the telemetry of a scripted test flight, with location and health on. It doesn't show the kill feed or the
-blueprint import: for those, see `event` in `src/kills.rs` and `add_blueprints` in `src/site.rs`.
+That prints the telemetry of a scripted test flight, with location, health and CrimeStat on. It doesn't show the kill
+feed or the blueprint import: for those, see `event` in `src/kills.rs` and `add_blueprints` in `src/site.rs`.
 
-`scripts/check.sh` runs the formatting check, the lints, the tests, a check of the licence list and a test of the script
-that checks a release. GitHub does the same after every change. It also sets the finished apps up on Windows and Linux
-and uses them against a stand-in for cml.tools (`scripts/test-on-windows.ps1`, `scripts/test-on-linux.py`), and measures
-what the app costs on Windows (`scripts/measure-on-windows.ps1`).
+`scripts/check.sh` runs the formatting check, the lints, the tests of the app and of its page, a check of the licence
+list and a test of the script that checks a release. GitHub does the same after every change. It also sets the finished
+apps up on Windows and Linux and uses them against a stand-in for cml.tools (`scripts/test-on-windows.ps1`,
+`scripts/test-on-linux.py`), and measures what the app costs on Windows (`scripts/measure-on-windows.ps1`).
 
 The tests use a stand-in for the game too. Star Citizen itself can't run there, so how the app works with the real game
 is only tested by hand.
@@ -279,5 +347,6 @@ it publicly.
 
 The code in this repository is under the [MIT licence](LICENSE). CIG's SDK, which the app is built with, has its own
 licence: the [Star Citizen Developer Terms](licenses/STAR-CITIZEN-DEVELOPER-TERMS.txt). It allows free, non-commercial
-Star Citizen projects only, so that limit also covers the built app. Other packages are listed in
+Star Citizen projects only, so that limit also covers the built app. Sokren's ship drawings in `src/edge/page/sokren/`
+are under the [Mozilla Public License 2.0](licenses/MPL-2.0.txt). Other packages are listed in
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

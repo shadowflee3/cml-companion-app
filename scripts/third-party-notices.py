@@ -26,6 +26,18 @@ contains parts of the MinGW-w64 runtime (https://www.mingw-w64.org), whose notic
 Linux it contains the C library musl (https://musl.libc.org), whose notice is in licenses/MUSL.txt.
 The setup file for Windows is made with NSIS (zlib/libpng licence, https://nsis.sourceforge.io) and contains its plug-ins.
 CIG's Star Citizen SDK has its own licence, in licenses/STAR-CITIZEN-DEVELOPER-TERMS.txt.
+The page of the Edge screen uses the font Atkinson Hyperlegible Next (SIL Open Font License 1.1), whose licence is in
+licenses/ATKINSON-HYPERLEGIBLE-NEXT.txt. Its list of ships, src/edge/page/ships.json, has facts from the Star Citizen Wiki
+(https://api.star-citizen.wiki, content under CC BY-SA 4.0), which scripts/ship-list.py put in a shorter form. That file is
+under CC BY-SA 4.0 too, and not under this project's MIT licence. The positions of planets and moons in
+src/edge/page/bodies.js are from the same wiki, rounded to a metre, and Pyro's turned by 85 degrees. That list is under
+CC BY-SA 4.0 as well. So are the places and quantum drives of the star map, src/edge/page/map/places.json and drives.json,
+which scripts/place-list.py put in a shorter form. Pyro is turned there in the same way.
+The ship drawings of the Edge screen, src/edge/page/sokren, are by Sokren, from SC Telemetry Deck
+(https://github.com/Sokren/sc-telemetry-deck). They are under the Mozilla Public License 2.0, in licenses/MPL-2.0.txt, and
+not under this project's MIT licence. That folder in this project's repository has their source, with one small change that
+holo-mesh.js names at its top. They are fan-made, by eye from pictures of the ships, without any file of the game. The designs
+of the ships belong to Cloud Imperium.
 """
 
 

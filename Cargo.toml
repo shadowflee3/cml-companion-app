@@ -1,6 +1,6 @@
 [package]
 name = "cml-companion"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 description = "CML Companion: reads Star Citizen's official game telemetry on your PC and, with your opt-in, sends it to CML.tools. For Windows and Linux."
 license = "MIT"
@@ -23,6 +23,12 @@ sha2 = "0.11"
 zeroize = "1"
 getrandom = "0.4"
 ed25519-dalek = { version = "3", default-features = false }
+# For what goes to the member's own Edge screen (src/edge/seal.rs), and for a request that goes on (src/live/way.rs).
+# reqwest needs all four anyway.
+ring = "0.17"
+base64 = "0.22"
+bytes = "1"
+http-body = "1"
 
 [build-dependencies]
 serde_json = "1"
@@ -47,6 +53,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",

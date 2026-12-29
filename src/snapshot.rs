@@ -90,6 +90,10 @@ pub fn build(
             add_contract(&mut extra, contract);
         }
     }
+    if privacy.crime_stat {
+        // Also when it is 0, so that "none" and "not known" stay apart.
+        insert(&mut extra, "crime_stat", actor.map(|a| a.crime_stat));
+    }
     status["extra"] = Value::Object(extra);
     if let Some(full) = frame_json(frame, privacy) {
         status["full"] = full;
@@ -236,11 +240,17 @@ fn add_location(status: &mut Value, extra: &mut Map<String, Value>, frame: &Tele
     insert(extra, "armistice", location.map(|l| l.armistice_zone));
     let instruments = ship.and_then(|v| v.flight.as_ref()).and_then(|f| f.instruments.as_ref());
     insert(extra, "altitude", instruments.and_then(|i| i.altitude));
-    // The game server (shard). The game only gives it with "Game Telemetry Debug Info" on in its options.
-    if let Some(debug) = frame.game.as_ref().and_then(|g| g.debug.as_ref()) {
-        insert(extra, "shard_id", debug.shard_id.as_deref().and_then(short));
-        insert(extra, "shard_name", debug.shard_name.as_deref().and_then(short));
-    }
+    let (id, name) = server(frame);
+    insert(extra, "shard_id", id);
+    insert(extra, "shard_name", name);
+}
+
+/// The id and the name of the game server (shard). The game only gives them with "Game Telemetry Debug Info" on in its
+/// options.
+pub fn server(frame: &TelemetryStreamResponse) -> (Option<String>, Option<String>) {
+    let debug = frame.game.as_ref().and_then(|game| game.debug.as_ref());
+    let part = |text: Option<&String>| text.and_then(|text| short(text));
+    debug.map_or((None, None), |debug| (part(debug.shard_id.as_ref()), part(debug.shard_name.as_ref())))
 }
 
 fn add_contract(extra: &mut Map<String, Value>, contract: &ContractDetails) {

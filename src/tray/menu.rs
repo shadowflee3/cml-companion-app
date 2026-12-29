@@ -91,6 +91,7 @@ fn run(action: Action, window: HWND) {
 fn toggle_pause(window: HWND) {
     let Some((paused, control)) = with_ui(|ui| {
         ui.paused = !ui.paused;
+        ui.stage.set_paused(ui.paused);
         (ui.paused, ui.session.as_ref().map(|session| session.control.clone()))
     }) else {
         return;

@@ -1,0 +1,348 @@
+/* The look of the star map, on cml.tools and on the Edge screen. Sizes are in em, so that it grows with the text. Gold is
+   you, your route, and what you can press next. Red is danger. */
+
+.map {
+  --back: #111316;
+  --panel: #1b1e23;
+  --raised: #24282f;
+  --line: #343942;
+  --text: #f3f1ec;
+  --muted: #b3bac4;
+  --good: #8fc98a;
+  --warn: #ffa64d;
+  --bad: #ff7a6b;
+  --gold: #e6b655;
+  --on-gold: #1d1503;
+  display: grid;
+  gap: .5em;
+  height: 100%;
+  min-height: 0;
+  color: var(--text);
+  line-height: 1.3;
+}
+.map[data-shape="wide"] { grid-template: minmax(0, 1fr) / 22em minmax(0, 1fr); }
+.map[data-shape="tall"] { grid-template: minmax(0, 44fr) minmax(0, 56fr) / minmax(0, 1fr); }
+.map[data-shape="tall"]:is([data-screen="ways"], [data-screen="guide"]) { grid-template-rows: minmax(0, 28fr) minmax(0, 72fr); }
+.map[data-shape="tall"] .map-picture { order: -1; }
+.map[data-shape="tall"]:is([data-screen="ways"], [data-screen="guide"]) .map-systems { display: none; }
+/* Two fingers do it there. */
+.map[data-shape="tall"] :is(.is-turn, .is-plus, .is-minus) { display: none; }
+.map * { box-sizing: border-box; margin: 0; }
+.map button:where(:not(.map-keys *)) {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.map button:not(:disabled) { cursor: pointer; }
+.map button:not(:disabled):active { filter: brightness(1.3); }
+.map :focus-visible { outline: 3px solid #6db3ff; outline-offset: 1px; }
+.map-wait { place-self: center; padding: 2em; color: var(--muted); }
+
+/* ---- The picture ---- */
+
+.map-picture {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: .7em;
+  background: radial-gradient(ellipse at center, #191d24, #101215 75%);
+}
+.map-box, .map-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.map-canvas { touch-action: none; cursor: grab; }
+.map-systems { position: absolute; top: .6em; left: .6em; display: flex; gap: .35em; }
+.map .map-pill {
+  display: flex;
+  align-items: center;
+  gap: .3em;
+  min-height: 2.7em;
+  padding: 0 1em;
+  border-radius: 2em;
+  background: #24282fe6;
+  color: var(--muted);
+  font-size: .9em;
+  font-weight: 700;
+}
+.map .map-pill[aria-pressed="true"] { background: var(--text); color: #16181b; }
+.map .map-pill > .map-icon { margin-left: -.3em; }
+.map-zoom { position: absolute; right: .6em; bottom: .6em; display: grid; gap: .4em; }
+.map .map-round {
+  display: grid;
+  place-items: center;
+  width: 2.8em;
+  height: 2.8em;
+  border-radius: 50%;
+  background: #24282fe6;
+}
+.map .map-round[aria-pressed="true"] { background: var(--text); color: #16181b; }
+.map .map-reset { position: absolute; top: .67em; right: .67em; color: var(--text); white-space: pre; }
+.map .map-reset > .map-icon { width: 1.15em; height: 1.15em; }
+.map .map-reset i { font-style: normal; }
+.map[data-shape="tall"] .map-reset i { display: none; }
+.map-hint { display: block; width: max-content; margin: 0 0 .4em -.5em; padding: .15em .5em; border-radius: .5em; }
+.map-hint { background: #111316cc; color: var(--muted); font-size: 1.25em; font-weight: 500; }
+.map-credit { position: absolute; left: .9em; bottom: .6em; color: #8d95a1; font-size: .72em; pointer-events: none; }
+.map-icon { flex: none; width: 1.3em; height: 1.3em; fill: none; stroke: currentcolor; stroke-width: 2.2; }
+.map-icon { stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---- The panel ---- */
+
+.map-panel {
+  display: flex;
+  flex-direction: column;
+  gap: .7em;
+  min-width: 0;
+  min-height: 0;
+  padding: .9em;
+  overflow-y: auto;
+  border-radius: .7em;
+  background: var(--panel);
+}
+.map-panel > * { flex: none; }
+.map h2 { color: var(--text); font-size: 1.45em; font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; }
+.map h3 { margin: .4em 0 -.3em; color: var(--muted); font-size: .9em; font-weight: 700; }
+.map-muted { color: var(--muted); }
+.map-muted, .map small { font-size: .88em; }
+.map-good { color: var(--good); font-weight: 700; }
+.map-warn { color: var(--warn); }
+.map-say { font-weight: 700; }
+.map .map-back {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: .2em;
+  min-height: 2.6em;
+  margin: -.5em 0 -.5em -.4em;
+  padding: 0 .8em 0 .2em;
+  color: var(--muted);
+  font-weight: 700;
+}
+.map .map-main {
+  display: block;
+  width: 100%;
+  min-height: 3em;
+  border-radius: .6em;
+  background: var(--gold);
+  color: var(--on-gold);
+  font-size: 1.1em;
+  font-weight: 700;
+  text-align: center;
+}
+.map-search {
+  display: flex;
+  align-items: center;
+  gap: .6em;
+  min-height: 3.1em;
+  padding: 0 .9em;
+  border: 2px solid var(--line);
+  border-radius: 2em;
+  background: var(--back);
+  color: var(--muted);
+}
+.map-search:focus-within { border-color: var(--gold); }
+.map .map-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.6em;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 1.05em;
+}
+.map-search input::placeholder { color: var(--muted); }
+
+.map-rows { display: grid; }
+.map .map-row {
+  display: flex;
+  align-items: center;
+  gap: .75em;
+  width: 100%;
+  min-height: 3em;
+  padding: .3em .2em;
+  border-bottom: 1px solid var(--line);
+}
+.map .map-row:last-child { border-bottom: 0; }
+.map-row > span { flex: 1; min-width: 0; }
+.map-row b { display: block; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
+.map-row small { color: var(--muted); }
+.map-row > .map-icon, .map-group > .map-icon { width: 1.1em; height: 1.1em; color: var(--muted); }
+.map .map-row[aria-pressed="true"] { color: var(--gold); }
+.map .map-row:hover b { color: var(--gold); }
+.map-mark { flex: none; width: 1.2em; display: grid; place-items: center; }
+.map-mark::before {
+  content: "";
+  width: .5em;
+  height: .5em;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.map-mark.planet::before, .map-mark.moon::before {
+  width: 1.2em;
+  height: 1.2em;
+  background: radial-gradient(circle at 35% 30%, var(--tint) 30%, #0b0d10 130%);
+}
+.map-mark.moon::before { width: .85em; height: .85em; }
+.map-mark.city::before { width: .6em; height: .6em; background: var(--text); }
+.map-mark.station::before, .map-mark.relay::before { border-radius: 1px; }
+.map-mark.gateway::before { width: .8em; height: .8em; border: 2px solid var(--muted); background: none; }
+.map-mate {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.75em;
+  height: 1.75em;
+  border-radius: 50%;
+  background: #8cc4ff;
+  color: #0d1b2b;
+  font-size: .85em;
+  font-style: normal;
+  font-weight: 700;
+}
+.map .map-mate > .map-icon { width: 1.15em; height: 1.15em; stroke-width: 3; }
+.map .map-group {
+  display: flex;
+  align-items: center;
+  gap: .6em;
+  width: 100%;
+  min-height: 3em;
+  padding: 0 .8em;
+  border-radius: .55em;
+  background: var(--raised);
+}
+.map-group b { flex: 1; }
+.map-group span { color: var(--muted); }
+.map-group[aria-expanded="true"] .map-icon { transform: rotate(90deg); }
+
+.map .map-danger {
+  display: grid;
+  width: 100%;
+  padding: .55em .8em;
+  border-radius: .55em;
+  background: #4a1712;
+}
+.map-danger span { color: #ffd0c9; font-size: .88em; }
+.map .map-running {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 3em;
+  padding: 0 .8em;
+  border-radius: .55em;
+  background: #3a2c10;
+}
+
+/* ---- Which way ---- */
+
+.map .map-from {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .8em;
+  width: 100%;
+  min-height: 2.5em;
+  color: var(--muted);
+}
+.map-from b { color: var(--text); }
+.map-from u { font-size: .88em; }
+.map-ways { display: grid; gap: .5em; }
+.map .map-way {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .8em;
+  width: 100%;
+  min-height: 4em;
+  padding: .55em .8em;
+  border: 2px solid transparent;
+  border-radius: .6em;
+  background: var(--raised);
+}
+.map .map-way[aria-checked="true"] { border-color: var(--gold); background: #2e2718; }
+.map .map-way:disabled { background: none; border: 2px dashed var(--line); color: var(--muted); }
+.map-way > span { min-width: 0; }
+.map-way b { display: block; font-size: 1.08em; }
+.map-way small { display: block; color: var(--muted); }
+.map-way em { display: block; color: var(--bad); font-size: .88em; font-style: normal; font-weight: 700; }
+.map-way strong { flex: none; font-size: 1.2em; text-align: right; white-space: nowrap; }
+.map-way strong small { font-size: .65em; font-weight: 500; }
+.map-foot { display: grid; gap: .2em; position: sticky; bottom: -.9em; margin: auto 0 -.9em; padding: .4em 0 .5em; }
+.map-foot { background: var(--panel); }
+.map-foot .map-from { font-size: .9em; }
+.map-top { display: grid; gap: .7em; justify-items: start; }
+
+/* A low screen like the Edge: closer together, so that all three ways show above Start. */
+.map[data-low="true"][data-screen="ways"] .map-panel { gap: .4em; padding-block: .6em; }
+.map[data-low="true"] .map-top { display: flex; align-items: center; gap: .1em; }
+.map[data-low="true"] .map-top .map-back { margin: 0 0 0 -.4em; padding: 0 .3em; }
+.map[data-low="true"] .map-top :is(.map-back span, .map-muted) { display: none; }
+.map[data-low="true"] .map-way { min-height: 3.4em; padding-block: .3em; }
+.map[data-low="true"] .map-ways { gap: .35em; }
+.map[data-low="true"] .map-from { min-height: 2.1em; }
+.map[data-low="true"] .map-foot { bottom: -.6em; margin-bottom: -.6em; padding: .1em 0; gap: 0; }
+
+/* ---- The next jump ---- */
+
+.map-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .8em; }
+.map .map-end {
+  flex: none;
+  min-height: 2.7em;
+  padding: 0 1em;
+  border: 1px solid var(--line);
+  border-radius: .55em;
+  background: var(--raised);
+  font-weight: 700;
+}
+.map-next { display: grid; gap: .3em; padding: .9em; border-radius: .7em; background: #2e2718; }
+.map-next h2 { font-size: 1.9em; }
+.map-next .map-say, .map-next .map-warn, .map-next .map-good { margin-top: .4em; font-weight: 700; }
+.map-clock { font-size: 2.6em; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.map-bar { height: .5em; margin-top: .3em; border-radius: 1em; background: #111316; overflow: hidden; }
+.map-bar i { display: block; height: 100%; border-radius: 1em; background: var(--gold); }
+.map .map-skip { align-self: flex-start; min-height: 2.6em; color: var(--muted); text-decoration: underline; }
+.map-line { display: grid; padding: 0; list-style: none; }
+.map-line li { position: relative; display: flex; align-items: center; gap: .7em; min-height: 2.1em; color: var(--muted); }
+.map-line li > i {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.2em;
+  height: 1.2em;
+  border: 2px solid var(--line);
+  border-radius: 50%;
+  background: var(--panel);
+}
+.map-line li + li::before {
+  content: "";
+  position: absolute;
+  left: calc(.6em - 1px);
+  bottom: calc(50% + .6em);
+  height: calc(100% - 1.2em);
+  border-left: 2px solid var(--line);
+}
+.map-line .done > i { border-color: var(--gold); background: var(--gold); color: var(--on-gold); }
+.map-line .map-icon { width: .85em; height: .85em; stroke-width: 3.5; }
+.map-line .now { color: var(--text); font-weight: 700; }
+.map-line .now > i { border-color: var(--gold); }
+.map-line .now::before, .map-line .done + .done::before { border-color: var(--gold) !important; }
+
+/* The button that you need next. */
+.map-keys[data-next="v_starmap"] [data-action="v_starmap"]:not([aria-disabled]),
+.map-keys[data-next="v_toggle_qdrive_engagement"] [data-action="v_toggle_qdrive_engagement"]:not([aria-disabled]) {
+  border-color: var(--gold);
+  background: #2e2718;
+}
+
+/* ---- A phone, and half of an Edge: closer together, so that all three ways fit above Start ---- */
+
+.map[data-shape="tall"][data-screen="ways"] .map-panel { gap: .45em; }
+.map[data-shape="tall"] .map-way { min-height: 3.5em; padding-block: .4em; }
+.map[data-shape="tall"][data-screen="ways"] :is(.map-title .map-muted) { display: none; }

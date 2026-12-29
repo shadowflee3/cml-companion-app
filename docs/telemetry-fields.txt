@@ -2,9 +2,12 @@
 #   sharing   while sharing is on
 #   location  while sharing is on, and only if you also allow location
 #   health    while sharing is on, and only if you also allow health
+#   crimestat while sharing is on, and only if you also allow your CrimeStat
 #   never     never sent as part of the frame
 # A field is only sent when the game gives it a value. The game only fills in game.debug if you turn on "Game Telemetry
 # Debug Info" in its options. "events" (you sat down, went down and so on) go to the site in a form of their own.
+# Your own Edge screen, if you turn it on, shows all of these except force_feedback. They go to it through CML.tools, locked
+# with a key that the site doesn't get, and only while the screen is open.
 # The test `the_field_list_is_complete` in src/privacy.rs fails when this list and the code differ.
 sharing   header.sequence
 sharing   header.game_time_unix_ms
@@ -144,7 +147,7 @@ location  actor.state.tracked_contract.details.current_objective.text
 location  actor.state.tracked_contract.details.objectives_completed
 location  actor.state.tracked_contract.details.objectives_total
 location  actor.state.tracked_contract.details.ends_at_unix_ms
-never     actor.state.crime_stat
+crimestat actor.state.crime_stat
 sharing   actor.state.player_name
 health    actor.environment.external_temperature
 health    actor.environment.ambient_radiation_rate

@@ -196,17 +196,21 @@ dependencies = [
 
 [[package]]
 name = "cml-companion"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
+ "base64 0.22.1",
+ "bytes",
  "dirs",
  "ed25519-dalek",
  "getrandom 0.4.4",
+ "http-body",
  "ksni",
  "libc",
  "memchr",
  "prost",
  "prost-reflect",
  "reqwest",
+ "ring",
  "rpassword",
  "sc-telemetry-client",
  "sc-telemetry-mock",

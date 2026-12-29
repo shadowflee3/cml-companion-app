@@ -1,6 +1,8 @@
-//! The loop that runs while the app is on: it reads the game's telemetry and uploads what the member allows.
+//! The loop that runs while the app is on: it reads the game's telemetry and uploads what the member allows. While somebody
+//! has the member's readings open on the site, live/mod.rs sends them in real time beside it.
 //! Used by the `run` command and by the tray app.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,14 +11,16 @@ use reqwest::StatusCode;
 use sc_telemetry_client::{stream, ConnectionStatus, Passphrase};
 use sc_telemetry_proto::v1::TelemetryStreamResponse;
 use serde_json::{json, Value};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinSet;
 use tokio::time::{sleep_until, Instant};
 
 use crate::blueprints::BlueprintWatch;
 use crate::config::{self, Config};
 use crate::edge::{Live, Stage};
 use crate::kills::KillWatch;
-use crate::settings::Settings;
+use crate::live::{self, Allowed};
+use crate::settings::{Danger, Settings};
 use crate::site::{Site, SiteError};
 use crate::tracker::Tracker;
 
@@ -69,6 +73,8 @@ pub enum Note {
     SettingsTooOld,
     /// The site accepted an upload.
     Sent,
+    /// Another member reported a danger on the member's own game server.
+    Danger(Danger),
 }
 
 pub type Sink = Arc<dyn Fn(Note) + Send + Sync>;
@@ -81,7 +87,7 @@ pub struct Control {
     /// How often sharing was paused. A pause can begin and end while the loop waits for an upload; the count shows it.
     pauses: AtomicUsize,
     changed: tokio::sync::Notify,
-    /// What the Edge screen on this PC shows. Pause doesn't change it, because nothing of it is uploaded.
+    /// What the member's own Edge screen shows.
     stage: Arc<Stage>,
 }
 
@@ -107,11 +113,11 @@ impl Control {
         self.stop.load(Ordering::SeqCst)
     }
 
-    fn paused(&self) -> bool {
+    pub fn paused(&self) -> bool {
         self.paused.load(Ordering::SeqCst)
     }
 
-    fn pauses(&self) -> usize {
+    pub fn pauses(&self) -> usize {
         self.pauses.load(Ordering::SeqCst)
     }
 }
@@ -153,10 +159,16 @@ pub async fn run(config: Config, game: Game, control: Arc<Control>, out: Sink) -
         contract: receivers.contract.clone(),
     });
     let reader = stream::spawn(dial, senders);
+    let for_live = keep_frames(receivers.frames.clone(), control.clone());
     let mut frames = keep_frames(receivers.frames, control.clone());
     let mut session = Session::new(&config, control.clone(), out);
     session.out(Note::Game(GameLink::Waiting));
     session.read_settings().await;
+    let (settings_changed, mut site_says_changed) = mpsc::channel(1);
+    // It stops when this function ends.
+    let mut beside = JoinSet::new();
+    let allowed = session.allowed.subscribe();
+    beside.spawn(live::run(Site::new(&config), control.clone(), allowed, for_live, settings_changed));
 
     let end = loop {
         tokio::select! {
@@ -171,6 +183,7 @@ pub async fn run(config: Config, game: Game, control: Arc<Control>, out: Sink) -
             }
             () = sleep_until(session.next_upload) => session.on_upload_time().await,
             () = sleep_until(session.next_settings) => session.read_settings().await,
+            Some(()) = site_says_changed.recv() => session.read_settings().await,
             () = sleep_until(session.next_blueprints), if !game.mock => session.read_blueprints().await,
             () = sleep_until(session.next_kills), if !game.mock => session.read_kills(),
             () = control.changed.notified() => {
@@ -194,10 +207,10 @@ pub async fn run(config: Config, game: Game, control: Arc<Control>, out: Sink) -
 }
 
 /// A frame as it came in. No frame means that the game isn't connected (any more).
-struct Arrival {
-    frame: Option<TelemetryStreamResponse>,
+pub struct Arrival {
+    pub frame: Option<TelemetryStreamResponse>,
     /// `Control::pauses` at that time.
-    pauses: usize,
+    pub pauses: usize,
 }
 
 /// The SDK only holds the newest frame. This keeps the ones before it too, because a frame can carry an event (a seat
@@ -224,6 +237,8 @@ struct Session {
     /// None until they were read, and after the site said that this PC isn't paired.
     settings: Option<Settings>,
     settings_read: Instant,
+    /// The same, for the readings in real time.
+    allowed: watch::Sender<Option<Allowed>>,
     tracker: Tracker,
     /// Events that wait for the next upload.
     queue: Vec<Value>,
@@ -243,6 +258,8 @@ struct Session {
     /// The last lines said about the settings and about uploads, so that they aren't repeated every time.
     last_summary: String,
     last_answer: String,
+    /// The dangers that the member knows about.
+    told: HashSet<String>,
 }
 
 impl Session {
@@ -256,6 +273,7 @@ impl Session {
             out,
             settings: None,
             settings_read: now,
+            allowed: watch::Sender::default(),
             failing_since: None,
             tracker: Tracker::new(),
             queue: Vec::new(),
@@ -269,6 +287,7 @@ impl Session {
             last_status: ConnectionStatus::disconnected(),
             last_summary: String::new(),
             last_answer: String::new(),
+            told: HashSet::new(),
         };
         session.look_for_logs(config);
         if session.was_paused {
@@ -288,6 +307,13 @@ impl Session {
     /// Whether telemetry and kills may be kept for the next upload. While they may not, they are dropped.
     fn may_queue(&self) -> bool {
         !self.control.paused() && self.settings.as_ref().is_some_and(Settings::may_send)
+    }
+
+    /// Says to live/mod.rs what `may_send` says here. It looks at Pause by itself.
+    fn allow_live(&self) {
+        let settings = self.settings.as_ref().filter(|settings| settings.may_send());
+        let until = self.settings_read + SETTINGS_GOOD_FOR;
+        self.allowed.send_replace(settings.map(|settings| Allowed { privacy: settings.privacy(), until }));
     }
 
     /// Whether they may be sent now: the same, on settings that are not too old.
@@ -423,6 +449,7 @@ impl Session {
             // Any other trouble: the settings that were read last count for a little longer (SETTINGS_GOOD_FOR).
             Err(SiteError::Other(_)) => {}
         }
+        self.allow_live();
         let too_old = self.settings.is_some() && self.settings_read.elapsed() >= SETTINGS_GOOD_FOR;
         let summary = match &self.settings {
             Some(_) if too_old => {
@@ -437,9 +464,24 @@ impl Session {
         }
         let open = self.settings.as_ref().is_some_and(Settings::may_send);
         self.next_settings = Instant::now() + if open { READ_SETTINGS_EVERY } else { READ_SETTINGS_WHILE_CLOSED_EVERY };
+        self.tell_dangers();
         self.out(Note::Settings(result));
         if too_old {
             self.out(Note::SettingsTooOld);
+        }
+    }
+
+    /// Tells the member once about each danger on the game server that they are on. The app compares the servers itself, so
+    /// this sends nothing.
+    fn tell_dangers(&mut self) {
+        let Some(server) = self.control.stage.here().and_then(|here| here.server_key()) else {
+            return;
+        };
+        let dangers = self.settings.iter().flat_map(|settings| &settings.dangers);
+        for danger in dangers.filter(|danger| danger.server == server) {
+            if self.told.insert(danger.id.clone()) {
+                (self.out)(Note::Danger(danger.clone()));
+            }
         }
     }
 
@@ -459,7 +501,6 @@ impl Session {
             self.queue.retain(|event| event["kind"] != "kill_log");
         }
         self.tracker.set_privacy(new.privacy());
-        self.control.stage.set_privacy(new.privacy());
         // A shorter interval (an op just started) counts from the last upload, not from the next one.
         self.next_upload = self.next_upload.min(self.last_upload + new.interval);
         self.settings = Some(new);

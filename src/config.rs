@@ -30,12 +30,26 @@ pub struct Config {
     /// "Pause sharing" in the tray menu. Kept here so that sharing stays paused after a restart or an update.
     #[serde(default)]
     pub paused: bool,
-    /// "Edge screen" in the tray menu.
+    /// "Edge screen through cml.tools" in the tray menu (since 0.8.0).
     #[serde(default)]
-    pub edge_screen: bool,
-    /// The key in the link of the Edge screen. It is only of use on this PC.
+    pub edge_relay: bool,
+    /// The same choice in 0.6.0 and 0.7.0, where the app served a smaller page itself. An old yes doesn't count for this
+    /// one. It is only read, to tell the member once why the screen is off, and not written again.
+    #[serde(default, rename = "edge_screen", skip_serializing)]
+    pub edge_screen_before: bool,
+    /// The same in the test versions of 0.8.0.
+    #[serde(default, rename = "edge_page", skip_serializing)]
+    pub edge_page_before: bool,
+    /// The key in the link of the Edge screen. It opens what the app sends to that screen, and closes what the screen asks.
     #[serde(default)]
     pub edge_key: Option<String>,
+}
+
+impl Config {
+    /// The key of the Edge screen, if the member turned the screen on. Without this there is no connection for it.
+    pub fn edge_key_if_on(&self) -> Option<&str> {
+        self.edge_key.as_deref().filter(|_| self.edge_relay && self.token.is_some())
+    }
 }
 
 pub fn path() -> PathBuf {
@@ -107,7 +121,7 @@ pub fn forget_member() -> io::Result<()> {
         c.token = None;
         c.sc_handle = None;
         c.paused = false;
-        c.edge_screen = false;
+        c.edge_relay = false;
         c.edge_key = None;
     })
 }
@@ -170,5 +184,36 @@ mod tests {
         let config: Config = serde_json::from_str(old).unwrap();
         assert!(!config.paused);
         assert_eq!(config.auto_update, None);
+        assert_eq!(config.edge_key_if_on(), None);
+    }
+
+    #[test]
+    fn the_edge_screen_is_off_until_the_member_turns_it_on() {
+        let on =
+            || Config { edge_relay: true, edge_key: Some("k".into()), token: Some("t".into()), ..Default::default() };
+        assert_eq!(on().edge_key_if_on(), Some("k"));
+        assert_eq!(Config::default().edge_key_if_on(), None);
+        assert_eq!(Config { edge_relay: false, ..on() }.edge_key_if_on(), None);
+        assert_eq!(Config { token: None, ..on() }.edge_key_if_on(), None, "not paired");
+    }
+
+    /// That page stayed on the PC, so the member is asked again.
+    #[test]
+    fn a_yes_to_an_older_edge_screen_does_not_count() {
+        let folder = crate::test_folder("config-edge");
+        let path = folder.join("config.json");
+        for old in ["edge_screen", "edge_page"] {
+            fs::write(&path, format!(r#"{{"site":"https://cml.tools","token":"t","{old}":true,"edge_key":"k"}}"#))
+                .unwrap();
+            let config = read(&path).unwrap();
+            assert!(config.edge_screen_before || config.edge_page_before);
+            assert_eq!(config.edge_key_if_on(), None);
+
+            update_file(&path, |c| c.edge_relay = true).unwrap();
+            let config = read(&path).unwrap();
+            assert_eq!(config.edge_key_if_on(), Some("k"));
+            assert!(!config.edge_screen_before && !config.edge_page_before, "told once");
+        }
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

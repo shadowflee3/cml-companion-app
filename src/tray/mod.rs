@@ -15,7 +15,7 @@ mod pair_window;
 mod panel;
 mod passphrase_window;
 mod updates;
-mod win32;
+pub mod win32;
 
 use std::cell::RefCell;
 use std::process::ExitCode;
@@ -82,7 +82,7 @@ struct Ui {
     introduced: bool,
     /// What the session shows to the Edge screen.
     stage: Arc<Stage>,
-    /// Serves the Edge screen while it is on.
+    /// Keeps the way to the Edge screen open while it is on.
     edge: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -137,6 +137,7 @@ pub fn main() -> ExitCode {
     desktop::on_change(notify_window);
     icon::add();
     edge_screen::start_if_on();
+    desktop::edge_screen::say_if_off_since_update();
     show_what_is_needed();
     updates::say_if_just_updated();
     desktop::updates::start_checking(runtime.handle());

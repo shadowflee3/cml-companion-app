@@ -17,6 +17,40 @@ pub enum ShareMode {
     Unknown,
 }
 
+/// A danger that another member reported, such as pirates.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Danger {
+    pub id: String,
+    pub what: String,
+    pub place: String,
+    pub to: String,
+    pub by: String,
+    /// The game server that it is on, as `Here::server_key` says it.
+    pub server: String,
+}
+
+impl Danger {
+    fn from_json(v: &Value) -> Self {
+        let text = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
+        Danger {
+            id: text("id"),
+            what: text("what"),
+            place: text("place"),
+            to: text("to"),
+            by: text("by"),
+            server: text("server"),
+        }
+    }
+
+    /// One line for a message: `Yela, on the way to Port Tressler. Tarn reported it.`
+    pub fn about(&self) -> String {
+        let to = if self.to.is_empty() { String::new() } else { format!("on the way to {}", self.to) };
+        let parts: Vec<_> = [self.place.as_str(), &to].into_iter().filter(|part| !part.is_empty()).collect();
+        let end = if parts.is_empty() { "" } else { ". " };
+        format!("{}{end}{} reported it.", parts.join(", "), self.by)
+    }
+}
+
 /// The member's settings from `/api/companion/config`. Anything missing or odd in the answer counts as "not allowed".
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
@@ -26,10 +60,13 @@ pub struct Settings {
     pub share_mode: ShareMode,
     pub share_location: bool,
     pub share_vitals: bool,
+    pub share_crime_stat: bool,
     pub import_blueprints: bool,
     pub import_kills: bool,
     /// The name of the op that is live now, if there is one.
     pub live_op: Option<String>,
+    /// What other members reported in the last hour, on any game server.
+    pub dangers: Vec<Danger>,
     /// How often to upload.
     pub interval: Duration,
 }
@@ -47,11 +84,13 @@ impl Settings {
             },
             share_location: on("share_location"),
             share_vitals: on("share_vitals"),
+            share_crime_stat: on("share_crime_stat"),
             import_blueprints: on("import_blueprints"),
             import_kills: on("import_kills"),
             live_op: v["live_op"]
                 .as_object()
                 .map(|op| op.get("name").and_then(Value::as_str).unwrap_or("unnamed").to_owned()),
+            dangers: v["dangers"].as_array().into_iter().flatten().map(Danger::from_json).collect(),
             interval: Duration::from_secs(v["upload_interval_s"].as_u64().unwrap_or(60).clamp(5, 300)),
         }
     }
@@ -68,7 +107,7 @@ impl Settings {
     }
 
     pub fn privacy(&self) -> Privacy {
-        Privacy { location: self.share_location, vitals: self.share_vitals }
+        Privacy { location: self.share_location, vitals: self.share_vitals, crime_stat: self.share_crime_stat }
     }
 
     /// One line that tells the member what is being sent.

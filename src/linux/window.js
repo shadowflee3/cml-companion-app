@@ -72,7 +72,7 @@ const panels = {
     }, 'main');
     return [
       make('h2', 'Your Edge screen link'),
-      make('p', 'Open it in a browser on this PC, on the screen where you want it. For the buttons, set Game Telemetry Actions to Yes in the game options. Keep the link to yourself.'),
+      make('p', 'Open it in a browser, on the screen where you want it. For the buttons, set Game Telemetry Actions to Yes in the game options. Whoever has this link can see your readings and press your buttons, so keep it to yourself.'),
       input,
       row(copy, button('Done', () => send('/no'))),
     ];

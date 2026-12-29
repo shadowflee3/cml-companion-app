@@ -1,16 +1,19 @@
 //! CML Companion reads Star Citizen's official game telemetry on the player's own PC. Once the member has paired the
 //! app with their CML.tools account and turned sharing on, it uploads their ship, seat and status, and, only if they
-//! allow it, their location and health. PRIVACY.md lists everything.
+//! allow it, their location, health and CrimeStat. PRIVACY.md lists everything.
 //!
-//! It never reads game memory, never sends aUEC or CrimeStat, and never asks for the RSI password. The Game Telemetry
+//! It never reads game memory, never uploads the aUEC balance, and never asks for the RSI password. The Game Telemetry
 //! passphrase only goes to the game on this PC. It only presses a game action when the member touches a button on their
-//! own Edge screen, which is off until they turn it on.
+//! own Edge screen, which is off until they turn it on. One tap there can also type `/showlocation` in the game's chat.
 //!
 //! Where to start reading:
 //! - `Settings::may_send` in settings.rs says whether the member's settings allow telemetry.
-//! - `Session::may_send` in session/mod.rs adds Pause and the age of those settings. `Session::upload` asks it, and is the
-//!   only place that sends telemetry.
-//! - edge/mod.rs is the Edge screen. `Stage::press` is the only place that presses a game action.
+//! - `Session::may_send` in session/mod.rs adds Pause and the age of those settings. `Session::upload` asks it, and sends
+//!   the ordinary uploads.
+//! - live/mod.rs sends readings in real time while somebody has them open. `Watcher::allowed` asks the same for each one.
+//! - edge/mod.rs is the Edge screen. edge/relay.rs is the only place that sends to it, closed with the member's own key, and
+//!   `Stage::press` the only place that presses a game action.
+//! - chat/typing.rs is the only place that presses keys.
 //! - privacy.rs takes out what the member keeps on their PC.
 //!
 //! Starting the app without arguments (a double-click, the list of apps, or the start at sign-in) runs it in the system
@@ -22,13 +25,16 @@
 
 mod address;
 mod blueprints;
+mod chat;
 mod cli;
 mod config;
 mod desktop;
 mod edge;
 mod gamelog;
+mod here;
 mod icon_draw;
 mod kills;
+mod live;
 mod mock;
 mod pairing;
 #[cfg(target_os = "linux")]

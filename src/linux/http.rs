@@ -1,36 +1,24 @@
-//! The very small web server behind the Edge screen. It listens on 127.0.0.1 and knows five addresses. On Linux, the app's
-//! window uses the same parts (linux/window.rs).
+//! The very small web server behind the app's window on Linux (window.rs). It listens on 127.0.0.1 only.
 
 use std::future::Future;
-use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
-use super::{next_reading, Desk, Reading, Stage, View};
-use crate::config::Config;
-
-const PAGE: &str = include_str!("page.html");
-const SCRIPT: &str = include_str!("page.js");
-
-/// Most connections at a time. One screen needs two.
+/// Most connections at a time. A browser opens up to six for one screen.
 const MAX_CONNECTIONS: usize = 16;
 /// Largest request, in bytes.
 const MAX_REQUEST: usize = 16 * 1024;
 /// How long a request may take to arrive, and how long the page may take to accept a reading.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-/// Serves the Edge screen until this is dropped. That also closes every connection.
-pub async fn serve(listener: TcpListener, stage: Arc<Stage>, key: String, config: Config) {
-    let port = listener.local_addr().map_or(super::PORT, |address| address.port());
-    let desk = Arc::new(Desk { stage, view: View::new(&config, port), key, port });
-    accept_all(listener, move |socket| answer(socket, desk.clone())).await;
-}
+/// The first byte of a browser that wants to talk https.
+const START_OF_HTTPS: u8 = 0x16;
 
 /// Answers every connection until this is dropped.
 pub async fn accept_all<F>(listener: TcpListener, answer: impl Fn(TcpStream) -> F)
@@ -53,23 +41,38 @@ where
     }
 }
 
+/// Why there is no request to answer.
+#[derive(Debug, PartialEq)]
+pub enum NoRequest {
+    /// The browser opened a connection and didn't use it.
+    Nothing,
+    Https,
+    /// Cut short, too big or not HTTP.
+    Unreadable,
+}
+
 pub struct Request {
     pub method: String,
+    /// Without what follows a question mark.
     pub path: String,
-    query: String,
     headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
 impl Request {
-    /// Waits for a request. None when none arrives in time.
-    pub async fn arrive(socket: &mut TcpStream) -> Option<Self> {
-        timeout(PATIENCE, Self::read(socket)).await.ok().flatten()
+    /// Waits for a request.
+    pub async fn arrive(socket: &mut TcpStream) -> Result<Self, NoRequest> {
+        let mut data = Vec::new();
+        let request = timeout(PATIENCE, Self::read(socket, &mut data)).await.ok().flatten();
+        request.ok_or(match data.first() {
+            None => NoRequest::Nothing,
+            Some(&START_OF_HTTPS) => NoRequest::Https,
+            Some(_) => NoRequest::Unreadable,
+        })
     }
 
-    /// Reads one HTTP request. None when it is not one, or too big.
-    async fn read(socket: &mut TcpStream) -> Option<Self> {
-        let mut data = Vec::new();
+    /// Reads one HTTP request. None when it is not one, or too big. `data` keeps what came.
+    async fn read(socket: &mut TcpStream, data: &mut Vec<u8>) -> Option<Self> {
         let mut part = [0u8; 4096];
         let end = loop {
             if let Some(end) = data.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
@@ -77,7 +80,7 @@ impl Request {
             }
             let n = socket.read(&mut part).await.ok().filter(|n| *n > 0)?;
             data.extend_from_slice(&part[..n]);
-            if data.len() > MAX_REQUEST {
+            if data.len() > MAX_REQUEST || data[0] == START_OF_HTTPS {
                 return None;
             }
         };
@@ -85,13 +88,12 @@ impl Request {
         let mut lines = head.split("\r\n");
         let mut first = lines.next()?.split(' ');
         let (method, target) = (first.next()?.to_owned(), first.next()?);
-        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        let path = target.split('?').next()?.to_owned();
         let headers: Vec<_> = lines
             .filter_map(|line| line.split_once(':'))
             .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_owned()))
             .collect();
-        let (path, query) = (path.to_owned(), query.to_owned());
-        let mut request = Request { method, path, query, headers, body: data.split_off(end + 4) };
+        let mut request = Request { method, path, headers, body: data.split_off(end + 4) };
         let length: usize = request.header("content-length").map_or(Some(0), |text| text.parse().ok())?;
         if length > MAX_REQUEST {
             return None;
@@ -134,65 +136,6 @@ impl Request {
     }
 }
 
-async fn answer(mut socket: TcpStream, desk: Arc<Desk>) -> std::io::Result<()> {
-    let Some(request) = Request::arrive(&mut socket).await else {
-        return Ok(());
-    };
-    if !request.is_for_this_pc(desk.port) {
-        return send(&mut socket, "403 Forbidden", "text/plain", "", "Not here.").await;
-    }
-    match (request.method.as_str(), request.path.as_str()) {
-        ("GET", "/") => {
-            // The page may only load this app's script, talk to this app, and show CML.tools in its frame.
-            let policy = format!(
-                "content-security-policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; \
-                 connect-src 'self'; frame-src {}; base-uri 'none'; form-action 'none'\r\n",
-                desk.view.site_address()
-            );
-            return send(&mut socket, "200 OK", "text/html; charset=utf-8", &policy, PAGE).await;
-        }
-        ("GET", "/edge.js") => {
-            return send(&mut socket, "200 OK", "text/javascript; charset=utf-8", "", SCRIPT).await;
-        }
-        _ => {}
-    }
-    if !request.is_ours(desk.port) || !request.has_key(&desk.key) {
-        let text = "This link doesn't fit any more. Choose Copy Edge screen link in the tray menu, and use that one.";
-        return send_json(&mut socket, "401 Unauthorized", &json!({ "message": text, "status": "wrong_key" })).await;
-    }
-    match (request.method.as_str(), request.path.as_str()) {
-        ("GET", "/site") => {
-            let refused = request.query.strip_prefix("refused=").filter(|end| !end.is_empty());
-            let body = match desk.view.url(refused).await {
-                Ok(url) => json!({ "url": url }),
-                Err(message) => json!({ "message": message }),
-            };
-            send_json(&mut socket, "200 OK", &body).await
-        }
-        ("GET", "/live") => stream(&mut socket, &desk.stage).await,
-        ("POST", "/press") => {
-            let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
-            let action = body["action"].as_str().unwrap_or_default();
-            let hold = body["hold"].as_u64().and_then(|ms| u32::try_from(ms).ok());
-            let status = desk.stage.press(action, hold).await;
-            send_json(&mut socket, "200 OK", &json!({ "status": status })).await
-        }
-        _ => send(&mut socket, "404 Not Found", "text/plain", "", "Not here.").await,
-    }
-}
-
-/// Sends readings, one line of JSON each, until the page goes away.
-async fn stream(socket: &mut TcpStream, stage: &Stage) -> std::io::Result<()> {
-    start_stream(socket).await?;
-    let mut before: Option<Reading> = None;
-    let mut reading = stage.reading();
-    loop {
-        write(socket, reading.line(before.as_ref()).as_bytes()).await?;
-        let next = next_reading(stage, &reading).await;
-        before = Some(std::mem::replace(&mut reading, next));
-    }
-}
-
 /// The start of an answer that goes on for as long as the page is open, one line of JSON at a time.
 pub async fn start_stream(socket: &mut TcpStream) -> std::io::Result<()> {
     write(socket, head("200 OK", "application/x-ndjson", "").as_bytes()).await
@@ -210,11 +153,18 @@ fn head(status: &str, kind: &str, more: &str) -> String {
     )
 }
 
-pub async fn send(socket: &mut TcpStream, status: &str, kind: &str, more: &str, body: &str) -> std::io::Result<()> {
+pub async fn send(
+    socket: &mut TcpStream,
+    status: &str,
+    kind: &str,
+    more: &str,
+    body: impl AsRef<[u8]>,
+) -> std::io::Result<()> {
+    let body = body.as_ref();
     let more = format!("content-length: {}\r\n{more}", body.len());
-    write(socket, (head(status, kind, &more) + body).as_bytes()).await
+    write(socket, &[head(status, kind, &more).as_bytes(), body].concat()).await
 }
 
 pub async fn send_json(socket: &mut TcpStream, status: &str, body: &Value) -> std::io::Result<()> {
-    send(socket, status, "application/json", "", &body.to_string()).await
+    send(socket, status, "application/json", "", body.to_string()).await
 }
