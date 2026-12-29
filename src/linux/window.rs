@@ -195,3 +195,55 @@ async fn stream(socket: &mut TcpStream, inside: &Inside, request: &Request) -> s
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::AsyncWriteExt;
+    use tokio::sync::mpsc;
+
+    use super::*;
+
+    /// Sends this to the window, and gives the start of the answer.
+    async fn ask(port: u16, request: &str) -> String {
+        let mut socket = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+        // The app may hang up in the middle of one that is too big.
+        let _ = socket.write_all(request.as_bytes()).await;
+        let mut answer = Vec::new();
+        let _ = tokio::time::timeout(Duration::from_secs(2), socket.read_to_end(&mut answer)).await;
+        String::from_utf8(answer).unwrap()
+    }
+
+    #[tokio::test]
+    async fn only_the_page_of_this_app_gets_in() {
+        let (events, mut heard) = mpsc::unbounded_channel();
+        let window = Window::serve(events).await.unwrap();
+        let port = window.port;
+        let own = format!("Host: 127.0.0.1:{port}\r\n");
+        assert!(ask(port, &format!("GET / HTTP/1.1\r\n{own}\r\n")).await.contains("frame-ancestors 'none'"));
+        // A website can point its own name at this PC.
+        let strange = ask(port, &format!("GET / HTTP/1.1\r\nHost: evil.example:{port}\r\n\r\n")).await;
+        assert!(strange.starts_with("HTTP/1.1 403"), "{strange}");
+
+        let address = window.new_address();
+        let first = address.split_once('#').unwrap().1;
+        let trade = |more: &str| format!("POST /key HTTP/1.1\r\n{own}x-cml-key: {first}\r\n{more}\r\n");
+        for more in ["Origin: https://evil.example\r\n", "Origin: null\r\n", "Sec-Fetch-Site: cross-site\r\n"] {
+            assert!(ask(port, &trade(more)).await.starts_with("HTTP/1.1 401"), "{more}");
+        }
+        let answer =
+            ask(port, &trade(&format!("Origin: http://127.0.0.1:{port}\r\nSec-Fetch-Site: same-origin\r\n"))).await;
+        let key = answer.split(r#""key":""#).nth(1).expect(&answer).split('"').next().unwrap();
+        assert!(ask(port, &trade("")).await.starts_with("HTTP/1.1 401"), "it works once");
+
+        let press = |key: &str| format!("POST /yes HTTP/1.1\r\n{own}x-cml-key: {key}\r\n\r\n");
+        assert!(ask(port, &press(first)).await.starts_with("HTTP/1.1 401"));
+        assert!(heard.try_recv().is_err(), "none of these did anything");
+        assert!(ask(port, &press(key)).await.starts_with("HTTP/1.1 200"));
+        assert!(matches!(heard.try_recv(), Ok(Event::Answer(true))));
+
+        let long = "x".repeat(20_000);
+        for request in [format!("POST /yes HTTP/1.1\r\ncontent-length: 20000\r\n{own}\r\n{long}"), long.clone()] {
+            assert_eq!(ask(port, &request).await, "", "too big");
+        }
+    }
+}

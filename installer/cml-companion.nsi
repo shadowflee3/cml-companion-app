@@ -23,7 +23,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "CML org tool. Not made by or affiliated with Cloud Imperium Games."
 
 !define MUI_WELCOMEPAGE_TITLE "Install ${APP} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "This puts CML Companion on this PC for you only. It doesn't need admin rights.$\r$\n$\r$\nCML Companion reads Star Citizen's own telemetry and sends it to CML.tools for your org, only after you pair it and turn sharing on. Your aUEC balance and CrimeStat never leave your PC.$\r$\n$\r$\nIt installs its own signed updates. You can turn that off in the tray menu.$\r$\n$\r$\nIf CML Companion is running, setup closes it first."
+!define MUI_WELCOMEPAGE_TEXT "This puts CML Companion on this PC for you only. It doesn't need admin rights.$\r$\n$\r$\nCML Companion reads Star Citizen's own telemetry and sends it to CML.tools for your org, only after you pair it and turn sharing on. Your aUEC balance is never shared.$\r$\n$\r$\nIt installs its own signed updates. You can turn that off in the tray menu.$\r$\n$\r$\nIf CML Companion is running, setup closes it first."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES

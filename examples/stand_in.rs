@@ -4,7 +4,9 @@
 //!   cargo run --release --example stand_in
 //!
 //! The game sends a new frame every 50 ms, as Star Citizen does. In each frame every field has a value and every list has
-//! four entries, which is more than the real game sends at any one time. The site takes every upload.
+//! four entries, which is more than the real game sends at any one time. The site takes every upload. For a PC with the token
+//! `watched` it acts as if the member had their own readings open, so the app sends them in real time.
+//! With `--game-only` there is no site, to try the app against a real one.
 //! It listens on the game's usual port (2942) and, for the site, on 38124.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -23,12 +25,14 @@ const SITE: &str = "127.0.0.1:38124";
 const FRAMES: u64 = 6 * 60 * 20;
 const LIST_LENGTH: usize = 4;
 /// What the site answers when the app asks what it may send. Everything is on, except for a PC with the token `off`.
-const ALL_ON: &str = r#"{"uploads_enabled":true,"sharing":true,"share_mode":"always","upload_interval_s":10,
-    "share_location":true,"share_vitals":true,"import_kills":true,"import_blueprints":true}"#;
+const ALL_ON: &str = r#"{"uploads_enabled":true,"sharing":true,"share_mode":"always","upload_interval_s":5,
+    "share_location":true,"share_vitals":true,"share_crime_stat":true,"import_kills":true,"import_blueprints":true}"#;
 const OFF: &str = r#"{"uploads_enabled":true,"sharing":false}"#;
 
 static UPLOADS: AtomicUsize = AtomicUsize::new(0);
 static BYTES: AtomicUsize = AtomicUsize::new(0);
+/// Readings in real time.
+static LIVE: AtomicUsize = AtomicUsize::new(0);
 
 #[tokio::main]
 async fn main() {
@@ -36,7 +40,8 @@ async fn main() {
     println!("One frame is {} bytes.", frames[0].encoded_len());
     let game = MockServer::builder().interval(Duration::from_millis(50)).frames(frames).start().await;
     let game_door = TcpListener::bind(GAME).await.expect("no game is running");
-    let site = TcpListener::bind(SITE).await.expect("the port is free");
+    let is_game_only = std::env::args().any(|word| word == "--game-only");
+    let site = TcpListener::bind(if is_game_only { "127.0.0.1:0" } else { SITE }).await.expect("the port is free");
     println!("Ready.");
     loop {
         tokio::select! {
@@ -117,6 +122,14 @@ async fn answer(mut app: TcpStream) -> Option<()> {
     let mut data = Vec::new();
     loop {
         let (head, length) = next_request(&mut app, &mut data).await?;
+        if head.starts_with("post /api/companion/live ") {
+            return say_who_looks(&mut app, head.contains("bearer watched")).await;
+        }
+        if head.starts_with("put /api/companion/live ") {
+            count_lines(&mut app, &mut data).await?;
+            app.write_all(b"HTTP/1.1 204 No Content\r\n\r\n").await.ok()?;
+            continue;
+        }
         let body = match head.split_whitespace().nth(1)? {
             "/api/companion/config" if head.contains("bearer off") => OFF,
             "/api/companion/config" => ALL_ON,
@@ -134,6 +147,47 @@ async fn answer(mut app: TcpStream) -> Option<()> {
             body.len()
         );
         app.write_all(answer.as_bytes()).await.ok()?;
+    }
+}
+
+/// The answer that goes on: whether somebody looks, and how many readings came.
+async fn say_who_looks(app: &mut TcpStream, is_watched: bool) -> Option<()> {
+    let before = LIVE.load(Ordering::Relaxed);
+    let start = format!("{{\"ticket\":\"t\",\"lines\":true}}\n{{\"watch\":{is_watched},\"every\":50}}\n");
+    app.write_all(format!("HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n{start}").as_bytes()).await.ok()?;
+    loop {
+        tokio::select! {
+            () = tokio::time::sleep(Duration::from_secs(1)) => {}
+            _ = app.read_u8() => return None,
+        }
+        let all = LIVE.load(Ordering::Relaxed);
+        if is_watched {
+            println!("Live: {all}.");
+        }
+        app.write_all(format!("{{\"got\":{}}}\n", all - before).as_bytes()).await.ok()?;
+    }
+}
+
+/// Counts the readings of one long request until it ends. Each reading is a line, and the app sends each line as a chunk of
+/// its own: its length, the line and an empty line.
+async fn count_lines(app: &mut TcpStream, data: &mut Vec<u8>) -> Option<()> {
+    const END: &[u8] = b"\r\n0\r\n\r\n";
+    let mut ends = 0;
+    loop {
+        let before = ends / 3;
+        ends += data.iter().filter(|byte| **byte == b'\n').count();
+        LIVE.fetch_add(ends / 3 - before, Ordering::Relaxed);
+        if data.ends_with(END) {
+            data.clear();
+            return Some(());
+        }
+        // The end can come in two parts.
+        let mut rest = data.split_off(data.len().saturating_sub(END.len() - 1));
+        ends -= rest.iter().filter(|byte| **byte == b'\n').count();
+        if app.read_buf(&mut rest).await.ok()? == 0 {
+            return None;
+        }
+        *data = rest;
     }
 }
 

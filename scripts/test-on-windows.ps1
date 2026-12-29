@@ -248,40 +248,35 @@ try {
     [void] (Wait-For { @(Get-AppProcess).Count -eq 1 } 'a second start leaves one copy running' 5)
 
     Write-Host "`nEdge screen"
-    $listens = { Get-NetTCPConnection -LocalPort 29470 -State Listen -ErrorAction SilentlyContinue }
-    Assert (-not (& $listens)) 'nothing listens for it before it is turned on'
-    [void] (Use-Menu 'Edge screen on this PC')
+    $opened = { @(Get-Requests | Where-Object path -eq '/api/companion/edge') }
+    $doors = { @(Get-NetTCPConnection -State Listen -OwningProcess (Get-AppProcess).Id -ErrorAction SilentlyContinue).Count }
+    Assert ((& $opened).Count -eq 0) 'there is no connection for it before it is turned on'
+    [void] (Use-Menu 'Edge screen through cml.tools')
     $question = Wait-For {
         $w = [Native.Win]::FindWindowW('#32770', 'CML Companion')
         if ($w -ne [IntPtr]::Zero) { $w }
     } 'it asks first'
     Save-Screenshot 'edge-screen'
-    Assert (-not (Get-Config).edge_page -and -not (& $listens)) 'it is off until then'
+    Assert (-not (Get-Config).edge_key) 'it is off until then'
     # WM_COMMAND with Yes
     [void] [Native.Win]::PostMessageW($question, 0x0111, [IntPtr] 6, [IntPtr]::Zero)
-    [void] (Wait-For { (Get-Config).edge_page } 'it is remembered')
-    $code = Wait-For { $text = Get-Clipboard -Raw; if ($text -like '<iframe *') { $text } } 'the code for iCUE is copied'
-    [void] (Use-Menu 'Copy link for a browser')
-    $link = Wait-For { $text = Get-Clipboard -Raw; if ($text -like 'http://127.0.0.1:*') { $text } } 'the link can be copied'
-    Assert ($code.Contains("src=`"$link`"")) 'both open the same page'
-    [void] (Use-Menu 'Copy code for iCUE')
-    [void] (Wait-For { (Get-Clipboard -Raw) -eq $code } 'the code can be copied again')
-    Assert ($link -match '^http://127\.0\.0\.1:29470/#[0-9a-f]{64}$') 'the link has a long key'
-    $edge, $key = $link -split '#'
-    $page = Wait-For { Invoke-WebRequest $edge -ErrorAction SilentlyContinue } 'the page opens'
-    Assert ($page.Content -match 'app.js') 'it is the page of the app'
-    $answer = Invoke-RestMethod "${edge}org" -Headers @{ 'x-cml-key' = $key }
-    Assert ($answer.people -eq 3) 'it shows what the site says'
-    $asked = @(Get-Requests | Where-Object path -eq '/api/side')[-1]
-    Assert ($asked.auth -eq 'Side cmls_test') 'with a key that can only look'
-    $answer = Invoke-WebRequest "${edge}press" -Method Post -Body '{"action":"v_lights"}' -SkipHttpErrorCheck
-    Assert ($answer.StatusCode -eq 401) 'nothing can be pressed without the key'
-    $answer = Invoke-RestMethod "${edge}press" -Method Post -Body '{"action":"v_lights"}' -Headers @{ 'x-cml-key' = $key }
-    Assert ($answer.status -eq 'not_connected') 'without a game nothing is pressed'
-    Assert ((@(& $listens).LocalAddress -join ' ') -eq '127.0.0.1') 'only this PC can reach it'
-    [void] (Use-Menu 'Edge screen on this PC')
-    [void] (Wait-For { -not (Get-Config).edge_page } 'it can be turned off')
-    [void] (Wait-For { -not (& $listens) } 'the page is gone')
+    [void] (Wait-For { (Get-Config).edge_relay } 'it is remembered')
+    $link = Wait-For { $text = Get-Clipboard -Raw; if ($text -like "$Site/edge#*") { $text } } 'the link is copied'
+    $key = ($link -split '#')[1]
+    Assert ($key -match '^[0-9a-f]{64}$' -and (Get-Config).edge_key -eq $key) 'the link has a long key'
+    Set-Clipboard 'something else'
+    [void] (Use-Menu 'Copy Edge screen link')
+    [void] (Wait-For { (Get-Clipboard -Raw) -eq $link } 'the link can be copied again')
+    Assert ((& $opened).Count -eq 0) 'there is no connection while sharing is paused'
+    [void] (Use-Menu 'Resume sharing')
+    $first = Wait-For { (& $opened)[0] } 'the app opens the connection'
+    Assert ($first.auth -eq 'Bearer test-token' -and $first.body -match '"room":"[0-9a-f]{32}"') 'with the token of this PC'
+    Assert (-not ((Get-Content -Raw $RequestLog).Contains($key))) 'the site never gets the key'
+    Assert ((& $doors) -eq 0) 'the app opens no door on this PC'
+    [void] (Use-Menu 'Edge screen through cml.tools')
+    [void] (Wait-For { -not (Get-Config).edge_relay -and -not (Get-Config).edge_key } 'it can be turned off')
+    [void] (Use-Menu 'Pause sharing')
+    [void] (Wait-For { (Get-Config).paused } 'sharing is paused again')
 
     Write-Host "`nA fake update"
     [void] (Wait-For { Get-Requests | Where-Object path -eq '/api/companion/download' } 'the app downloads it' 40)
@@ -294,15 +289,14 @@ try {
     $result = Invoke-App 'quit'
     Assert ($result.Code -eq 0) 'quit says that it worked'
     [void] (Wait-For { -not (Get-AppProcess) } 'the running copy is gone' 5)
-    # As version 0.7.0 leaves it.
+    # As an older version leaves it.
     Get-Config | Add-Member edge_screen $true -PassThru | ConvertTo-Json | Set-Content $ConfigFile
     Start-Process $App
     $lines = Wait-For { if (Find-Window 'CMLCompanionTrayWindow') { Use-Menu '' } } 'the app starts again'
     Assert ($lines -contains 'Waiting for game') 'it uses the saved passphrase'
     Assert ($lines -contains 'Sharing paused on this PC') 'it is still paused'
-    [void] (Wait-For { -not (Get-Config).PSObject.Properties['edge_screen'] } 'the Edge screen of 0.7.0 is forgotten')
-    Assert (-not (Get-Config).edge_page -and -not (& $listens)) 'so it is off after an update'
-    Assert ((Get-Config).edge_key -eq $key) 'and its link stays the same'
+    [void] (Wait-For { -not (Get-Config).PSObject.Properties['edge_screen'] } 'the older Edge screen is forgotten')
+    Assert (-not (Get-Config).edge_relay) 'so it is off after an update'
     [void] (Invoke-App 'quit')
 
     $result = Invoke-App 'run', '--mock', 'Tester'

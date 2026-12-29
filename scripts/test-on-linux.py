@@ -9,6 +9,7 @@ changes nothing of yours. The keyring is a real one. The tray, the messages, the
 so nothing goes to the real site.
 """
 import atexit
+import base64
 import hashlib
 import json
 import os
@@ -59,13 +60,56 @@ def wait_for(condition, what, seconds=20):
 requests = []
 
 
+class Way:
+    """One of the two connections that go on: `says` is what the site says there, `lines` is what the app sends for it."""
+
+    def __init__(self, *says):
+        self.says, self.lines, self.open = says, [], 0
+
+
+WAYS = {
+    # Somebody has the member's readings open, and asks for 20 a second.
+    "/api/companion/live": Way({"watch": True, "every": 50}),
+    "/api/companion/edge": Way({"screens": 1}),
+}
+
+
 class Site(BaseHTTPRequestHandler):
     polls = 0
+
+    def talk(self, way):
+        """An answer that goes on until the app leaves."""
+        self.send_response(200)
+        self.end_headers()
+        way.open += 1
+        try:
+            for line in {"ticket": "a-ticket", "lines": True}, *way.says:
+                self.wfile.write(json.dumps(line).encode() + b"\n")
+            while True:
+                time.sleep(0.2)
+                self.wfile.write(json.dumps({"got": len(way.lines)}).encode() + b"\n")
+        except OSError:
+            pass
+        way.open -= 1
+
+    def do_PUT(self):
+        """Readings, one a line: some with a length, or a long request in chunks."""
+        way = WAYS[self.path]
+        if self.headers.get("transfer-encoding") == "chunked":
+            while length := int(self.rfile.readline() or b"0", 16):
+                way.lines.append(self.rfile.read(length).decode())
+                self.rfile.readline()
+        else:
+            way.lines.append(self.rfile.read(int(self.headers["content-length"])).decode())
+        self.send_response(204)
+        self.end_headers()
 
     def answer(self):
         path, _, query = self.path.partition("?")
         body = self.rfile.read(int(self.headers.get("content-length", 0))).decode()
         requests.append({"path": path, "query": query, "auth": self.headers.get("authorization"), "body": body})
+        if path in WAYS:
+            return self.talk(WAYS[path])
         if path == "/api/companion/download":
             return self.send(FAKE_UPDATE)
         answers = {
@@ -348,42 +392,44 @@ print("\nEdge screen")
 
 
 def listens():
-    """The addresses on which something waits for the Edge screen's page."""
-    lines = [line.split() for line in Path("/proc/net/tcp").read_text().splitlines()[1:]]
-    return [line[1] for line in lines if line[3] == "0A" and line[1].endswith(f":{29470:04X}")]
+    """How many doors the app has open on this PC."""
+    own = {os.readlink(link) for link in Path(f"/proc/{app_process()}/fd").iterdir() if link.is_symlink()}
+    tables = [path for path in map(Path, ("/proc/net/tcp", "/proc/net/tcp6")) if path.exists()]
+    lines = [line.split() for table in tables for line in table.read_text().splitlines()[1:]]
+    return sum(line[3] == "0A" and f"socket:[{line[9]}]" in own for line in lines)
 
 
-check(not listens(), "nothing listens for it before it is turned on")
-tray.choose("Edge screen on this PC")
+def app_process():
+    return subprocess.run(["pgrep", "-f", f"^{installed}"], capture_output=True, text=True).stdout.split()[0]
+
+
+edge = WAYS["/api/companion/edge"]
+doors = listens()
+check(not asked("/api/companion/edge"), "there is no connection for it before it is turned on")
+tray.choose("Edge screen through cml.tools")
 window = Window(before + 2)
 question = wait_for(lambda: window.panel("question"), "it asks first")
 check("Edge screen" in question["text"] and "your health" in question["text"], "it says what the page shows")
-check(not config()["edge_page"] and not listens(), "it is off until then")
+check(not config().get("edge_key") and not asked("/api/companion/edge"), "it is off until then")
 window.do("/yes")
 link = wait_for(lambda: (window.panel("edge") or {}).get("link"), "it shows the link")
-check(config()["edge_page"], "it is remembered")
-edge, key = link.split("#")
-check(edge == "http://127.0.0.1:29470/" and len(key) == 64, "the link has a long key")
-wait_for(lambda: subprocess.run(["curl", "-sf", edge], capture_output=True).returncode == 0, "the page opens")
-
-
-def edge_answer(path, body=None, headers=None):
-    request = urllib.request.Request(edge + path, body, headers or {})
-    try:
-        return json.load(urllib.request.urlopen(request, timeout=5))
-    except urllib.error.HTTPError as error:
-        return error.code
-
-
-press = b'{"action":"v_lights"}'
-check(edge_answer("org", None, {"x-cml-key": key}) == {"ok": True, "people": 3}, "it shows what the site says")
-check(asked("/api/side")[-1]["auth"] == "Side cmls_test", "with a key that can only look")
-check(edge_answer("press", press) == 401, "nothing can be pressed without the key")
-check(edge_answer("press", press, {"x-cml-key": key})["status"] == "not_connected", "without a game nothing is pressed")
-check(listens() == [f"0100007F:{29470:04X}"], "only this PC can reach it")
-tray.choose("Edge screen on this PC")
-wait_for(lambda: not config()["edge_page"], "it can be turned off")
-wait_for(lambda: not listens(), "the page is gone")
+page, key = link.split("#")
+check(page == f"{SITE}/edge" and len(key) == 64, "the link has a long key")
+check(config()["edge_key"] == key, "it is remembered")
+check(not edge.open and not edge.lines, "nothing goes out while sharing is paused")
+tray.choose("Resume sharing")
+wait_for(lambda: edge.lines, "a reading goes to the page")
+opened_with = asked("/api/companion/edge")[-1]
+room = json.loads(opened_with["body"])["room"]
+check(opened_with["auth"] == "Bearer test-token" and len(room) == 32, "the connection is opened with the token of this PC")
+check(key not in json.dumps(requests) and room not in key, "the site never gets the key")
+check(all(len(base64.b64decode(line, validate=True)) > 28 for line in edge.lines), "the readings are locked")
+check(listens() == doors, "the app opens no door on this PC for it")
+tray.choose("Edge screen through cml.tools")
+wait_for(lambda: not edge.open, "turning it off closes the connection")
+check(not config().get("edge_key"), "the old link is of no use then")
+tray.choose("Pause sharing")
+wait_for(lambda: config()["paused"], "sharing is paused again")
 
 print("\nA fake update")
 wait_for(lambda: asked("/api/companion/download"), "the app downloads it", 40)
@@ -396,14 +442,14 @@ print("\nRestart")
 check(command("quit")[0] == 0, "quit says that it worked")
 wait_for(lambda: desktop.bus.get_name_owner(WATCHER) and not (runtime / "cml-companion.sock").exists(), "it is gone")
 before = len(pages())
-settings.write_text(json.dumps(config() | {"edge_screen": True}))  # as version 0.7.0 leaves it
+settings.write_text(json.dumps(config() | {"edge_page": True, "edge_key": key}))  # as an older version leaves it
 app = start("tray", "--background")
 tray = Tray()
 wait_for(lambda: "Waiting for game" in tray.lines(), "it uses the saved passphrase")
 check("Sharing paused on this PC" in tray.lines(), "it is still paused")
 wait_for(lambda: desktop.told("off until you say yes"), "after an update it says that the Edge screen is off")
-check(not listens() and not tray.is_on("Edge screen on this PC"), "and it is")
-check("edge_screen" not in config() and config()["edge_key"] == key, "it says so once, and the link stays the same")
+check(not tray.is_on("Edge screen through cml.tools") and not edge.open, "and it is")
+check("edge_page" not in config(), "it says so once")
 check(len(pages()) == before, "at sign-in no window opens")
 check("running already" in command("run", "--mock", "Tester")[1] or "paused" in command("run")[1],
       "the run command respects the pause")
@@ -434,12 +480,19 @@ check(uploads and all(upload["auth"] == "Bearer test-token" for upload in upload
 bodies = "".join(upload["body"] for upload in uploads).lower()
 check(not any(word in bodies for word in ("uec", "crime", "orison")), "without aUEC, CrimeStat or location")
 
+live = WAYS["/api/companion/live"]
+first = json.loads(live.lines[0])
+check(first["player_name"] == "Tester" and "all" in first, "the readings in real time start with a whole one")
+check(any("changed" in json.loads(line) for line in live.lines), f"then only what changed: {len(live.lines)} readings")
+bodies = "".join(live.lines).lower()
+check(not any(word in bodies for word in ("uec", "crime", "orison")), "also without aUEC, CrimeStat or location")
+
 print("\nUnpair and remove")
 app = start("tray", "--background")
 Tray()
 code, _ = command("unpair")
 check(code == 0 and app.wait(10) == 0, "unpair closes the running copy, which has the token in memory")
-check(not config()["token"] and not config()["edge_key"] and not saved_passphrase(), "it deletes the secrets")
+check(not config()["token"] and not config().get("edge_key") and not saved_passphrase(), "it deletes the secrets")
 check(command("uninstall")[0] == 0, "it can be removed")
 left = [path for path in home.rglob("*") if "cml" in path.name.lower() and path.is_file()]
 check(left == [runtime / "cml-companion.lock"], "only the settings are left")

@@ -2,20 +2,26 @@
 
 ## 0.8.0 (not published yet)
 
-- The **Edge screen** is now a part of the app. Before, the app put a page of cml.tools in a frame. It works without the
-  site, and only the org's op, ships and people come from there.
-- It shows every reading of the game, five times a second, and has a view with all of them: your body, your place, your
-  contract, your ship's systems, your PC and the server. They stay on your PC. What the app sends to cml.tools is the
-  same as before.
-- **It is off after this update, also if you used it before**, because it shows more now. Tick **Edge screen on this
-  PC** in the tray menu to say yes. Your link stays the same.
-- While it is off, nothing listens and nothing is prepared for it.
-- **For iCUE the tray menu now copies the code for an iFrame widget.** iCUE's URL widget can't show the page, because it
-  asks for https. The app now says so when that happens.
+- **Your telemetry in real time.** While you have your own readings open on cml.tools, the app sends up to 20 a second,
+  which is every reading that the game makes. When only others look, it sends five a second, and none while nobody
+  looks. Only what changed is sent. The site passes these on and doesn't store them. What you don't share isn't in them.
+- The ordinary uploads come every 5 seconds now, in an op or not. Before, it was every 10 to 20 seconds. The site
+  decided that, so it is also so with older versions.
+- When you change on the site what you share, the app hears it at once. Before, that took up to a minute.
+- New: **CrimeStat** can be shared, with a switch of its own on the site. It is off until you turn it on.
+- The **Edge screen** now goes through cml.tools, locked with a key that is only in your link. The site can't read it.
+  iCUE shows it in its **URL** widget, and it also works on a tablet. The app serves no page for it any more and opens
+  no port.
+- It shows every reading of the game, four times a second, and has a view with all of them: your body, your place, your
+  contract, your ship's systems, your PC and the server.
+- **It is off after this update, also if you used it before**, because it shows more now and goes another way. Tick
+  **Edge screen through cml.tools** in the tray menu to say yes. You get a new link. Each time you tick it, the link is
+  a new one, and the old one stops working.
+- While it is off, there is no connection for it and nothing is prepared for it. **Pause sharing** closes it too.
 - The hologram has the shape of your ship for 240 ships, from the drawings that Sokren made by hand for
   [SC Telemetry Deck](https://github.com/Sokren/sc-telemetry-deck) (MPL 2.0). The others keep our own simpler drawing.
-- New on the Edge screen: **Map**, a star map of Stanton, Pyro and Nyx with your own ship on it. Pick where you want to go
-  and choose one of three ways: the fastest, one that comes in from the side to avoid pirates, or one around reported
+- New on the Edge screen: **Map**, a star map of Stanton, Pyro and Nyx with your own ship on it. Pick where you want to
+  go and choose one of three ways: the fastest, one that comes in from the side to avoid pirates, or one around reported
   danger. Then the map takes you there jump by jump, and goes on by itself when you arrive. You still pick each place in
   the game's own star map, because the game takes no destination from an app.
 - New on the Edge screen: **Report danger**. Members on your game server get a warning about an interdiction, pirates or
@@ -35,9 +41,10 @@
 
 ## 0.6.0 (not published, part of 0.7.0)
 
-- New: **Edge screen on this PC** in the tray menu, off until you turn it on. It shows a page for a touch screen, such as
-  a Corsair Xeneon Edge, with live readings of your own ship and buttons for it. Each touch presses one action in the
-  game. It needs **Game Telemetry Actions** set to Yes in the game. See the README for how it works and what it can't do.
+- New: **Edge screen on this PC** in the tray menu, off until you turn it on. It shows a page for a touch screen, such
+  as a Corsair Xeneon Edge, with live readings of your own ship and buttons for it. Each touch presses one action in the
+  game. It needs **Game Telemetry Actions** set to Yes in the game. See the README for how it works and what it can't
+  do.
 - Until now the app never pressed anything in the game. That is still so while the Edge screen is off.
 - After a death, the status goes back to alive when you have a new body. Before, it could stay dead until you restarted
   the app, because the game doesn't always report a respawn.

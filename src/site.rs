@@ -125,7 +125,7 @@ impl Site {
         Ok(Settings::from_json(&answer))
     }
 
-    /// Asks for a key to read the org's op, ships and people for the Edge screen on this PC. `Ok(Err(..))` is a reason of
+    /// Asks for a key to read the org's op, ships and people for the Edge screen. `Ok(Err(..))` is a reason of
     /// the site's not to give one.
     pub async fn side_key(&self) -> Result<Result<String, String>, SiteError> {
         let answer = self.send(self.client.post(self.url("side")).json(&json!({}))).await?;
