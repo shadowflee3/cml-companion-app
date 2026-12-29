@@ -1,6 +1,6 @@
 # Changes
 
-## 0.8.0 (not published yet)
+## 0.8.0 (December 29, 2026)
 
 - **Your telemetry in real time.** While you have your own readings open on cml.tools, the app sends up to 20 a second,
   which is every reading that the game makes. When only others look, it sends five a second, and none while nobody
