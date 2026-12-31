@@ -37,6 +37,7 @@ mod kills;
 mod live;
 mod mock;
 mod pairing;
+mod party;
 #[cfg(target_os = "linux")]
 mod prefixes;
 mod priority;

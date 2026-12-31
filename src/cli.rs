@@ -209,6 +209,7 @@ async fn run_session(args: &[String]) -> Result<(), String> {
     let out: Sink = Arc::new(|note| match note {
         Note::Say(line) => println!("{line}"),
         Note::Danger(danger) => println!("{} on your game server. {}", danger.what, danger.about()),
+        Note::Warning(warning) => println!("{} {}", warning.title, warning.text),
         _ => {}
     });
     let end = if let Some(handle) = value_of(args, "--mock") {

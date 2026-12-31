@@ -1,5 +1,14 @@
 # Changes
 
+## 0.9.0 (not published yet)
+
+- New: **Check my party during ops**, off until you turn it on under My profile on cml.tools. From an hour before an op
+  until it ends, the app reads in `Game.log` who is in your party and sends their names and the game's numbers for them
+  to cml.tools, which compares them with the op leads' list of griefers and looks at the organizations on their public
+  RSI page. The site forgets everybody it finds nothing on. Nothing else about them is sent. It works on its own, also
+  with sharing off, and **Pause sharing** stops it.
+- Op leads get a message from the app when somebody from their list is in the party of an op.
+
 ## 0.8.0 (not published yet)
 
 - **Your telemetry in real time.** While you have your own readings open on cml.tools, the app sends up to 20 a second,

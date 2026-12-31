@@ -174,6 +174,11 @@ impl Site {
         Ok((answer.status(), answer.json().await.unwrap_or_default()))
     }
 
+    /// Who is in the party (party.rs). The answer never says whether the leads should know about somebody.
+    pub async fn send_party(&self, body: &Value) -> Result<StatusCode, SiteError> {
+        Ok(self.send(self.client.post(self.url("party")).json(body)).await?.status())
+    }
+
     /// Opens one of the two lasting connections: `live` for the member's own readings in real time (live/mod.rs), and `edge`
     /// for their Edge screen (edge/relay.rs). `Ok(Err(..))` is the site's no.
     pub async fn open_lines(

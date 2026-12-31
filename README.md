@@ -33,7 +33,7 @@ tray, see [below](#on-linux).
 - **Star Citizen's Game Telemetry.** This is an official feature that you turn on in the game's options. The app
   connects to it at `127.0.0.1`, which means "this PC only".
 - **`Game.log`**, a text file the game writes, and the older logs next to it. The app checks where they are, but only
-  opens them if you turn on blueprint import or the kill feed.
+  opens them if you turn on blueprint import, the kill feed or the check of your party.
 - **Your PC's name**, so you can tell your PCs apart on your profile.
 - **Its own settings**, in `%APPDATA%\CML Companion` on Windows and `~/.config/CML Companion` on Linux.
 - **On Linux, also the list of your running programs and the folders where game launchers keep Star Citizen.** That is
@@ -61,6 +61,7 @@ game's data field by field.
 | Health, oxygen and other body readings | Only if you also tick health |
 | Your CrimeStat | Only if you also switch on CrimeStat |
 | Blueprint names from `Game.log` | Only if you turn on blueprint import |
+| Who is in your party during an op, by name and the game's number, from `Game.log`. This includes other players' names | Only if you turn on "Check my party during ops", from an hour before an op until it ends |
 | Who killed whom, with the weapon, from `Game.log`. This includes other players' names | Only while sharing is on, and only if you also turn on the kill feed |
 | Everything that the game tells the app, locked so that the site can't read it, for your own Edge screen | Only if you turn on the Edge screen: up to four times a second while its page is open |
 | A request for your org's op, ships and people, for the Edge screen | Only if you turn on the Edge screen: every 5 to 15 seconds while its page is open |
@@ -295,7 +296,7 @@ Start with these:
 | `src/session/mod.rs` | The main loop. `may_send` adds the pause. `upload` sends the readings every 5 seconds. Apart from it, only `src/live/` and the locked Edge screen send telemetry |
 | `src/privacy.rs` | Takes private fields out of the game's data |
 | `src/tracker.rs`, `src/snapshot.rs` | Turn the game's data into events and a status |
-| `src/gamelog.rs`, `src/kills.rs`, `src/blueprints.rs` | Read blueprint and death lines from `Game.log` |
+| `src/gamelog.rs`, `src/kills.rs`, `src/party.rs`, `src/blueprints.rs` | Read blueprint and death lines, and who is in the party, from `Game.log` |
 | `src/site.rs`, `src/pairing.rs` | Every request to the site, apart from updates |
 | `src/update.rs`, `src/desktop/updates.rs` | Check and install updates |
 | `src/address.rs` | Which addresses the app may talk to |

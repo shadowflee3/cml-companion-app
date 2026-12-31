@@ -1,5 +1,5 @@
 //! The kill feed: deaths from Game.log. Off until the member turns it on under My profile.
-//! This is the only place where names of players other than the member leave the PC.
+//! Here and in party.rs names of players other than the member leave the PC, and nowhere else.
 //!
 //! The game's telemetry only says that the player went down or died. Game.log usually has a line for each death that
 //! the player's game saw, with the victim, the killer, the weapon and the damage type:
