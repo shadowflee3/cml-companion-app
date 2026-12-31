@@ -78,7 +78,7 @@ pub enum Note {
     Sent,
     /// Another member reported a danger on the member's own game server.
     Danger(Danger),
-    /// For leads: somebody from their list of griefers is in the party.
+    /// For leads: somebody from their blacklist is in the party.
     Warning(Warning),
 }
 
@@ -499,7 +499,7 @@ impl Session {
         }
     }
 
-    /// Tells a lead once about each griefer in the party.
+    /// Tells a lead once about each of them.
     fn tell_warnings(&mut self) {
         for warning in self.settings.iter().flat_map(|settings| &settings.warnings) {
             if self.told.insert(warning.id.clone()) {

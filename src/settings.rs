@@ -51,7 +51,7 @@ impl Danger {
     }
 }
 
-/// For op leads only: somebody from their list of griefers is in the party of an op.
+/// For op leads only: somebody from their blacklist, or from an organization on it, is in the party of an op.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Warning {
     pub id: String,

@@ -1,9 +1,9 @@
 //! Who is in the member's party, read from Game.log, so that the site can say to the org's leads when somebody from their
-//! list of griefers joins an op. Off until the member turns it on under My profile, and only during an op: the site says
+//! blacklist joins an op. Off until the member turns it on under My profile, and only during an op: the site says
 //! when (`check_party`).
 //!
 //! What is sent is who is in the party: the game's number for each of them, and the name where the log has it. The site
-//! compares that with the leads' list, and looks up which organizations they show on their public RSI page. It keeps nothing
+//! compares that with the leads' list of people and organizations, and looks at their public RSI page for the latter. It keeps nothing
 //! about people it finds nothing on. Nothing else about them is sent, such as where they are or what they do.
 //!
 //! The game writes these (5.0, English). A notification has its text on two lines, and comes back later with other words:

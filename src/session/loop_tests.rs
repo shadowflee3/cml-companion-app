@@ -373,7 +373,7 @@ async fn the_party_is_sent_only_when_the_site_asks() {
 async fn a_lead_hears_once_about_each_warning() {
     let mut settings = sharing(300);
     settings["warnings"] =
-        json!([{ "id": "1id", "title": "Griefer in the party: Made-Up_1", "text": "Rammed the Polaris" }]);
+        json!([{ "id": "1id", "title": "On the blacklist: Made-Up_1", "text": "Rammed the Polaris" }]);
     let site = TestSite::start(settings).await;
     let config = Config { site: site.address.clone(), token: Some("t".into()), ..Default::default() };
     let told = Arc::new(Mutex::new(Vec::new()));
@@ -386,5 +386,5 @@ async fn a_lead_hears_once_about_each_warning() {
     let mut session = Session::new(&config, Arc::default(), out);
     session.read_settings().await;
     session.read_settings().await;
-    assert_eq!(*told.lock().unwrap(), ["Griefer in the party: Made-Up_1. Rammed the Polaris"]);
+    assert_eq!(*told.lock().unwrap(), ["On the blacklist: Made-Up_1. Rammed the Polaris"]);
 }
