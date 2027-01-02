@@ -1,6 +1,7 @@
-# Publishes a prepared version under Releases. It only runs when a maintainer presses "Run workflow". It uses no stored
-# secrets: the signatures were made elsewhere, with a key that isn't on GitHub, and are only checked here.
-# It stops before publishing if anything in scripts/check-release.sh is wrong.
+# Puts a prepared version under Releases as a draft. It only runs when a maintainer presses "Run workflow". It uses no
+# stored secrets: the signatures were made elsewhere, with a key that isn't on GitHub, and are only checked here.
+# It stops before that if anything in scripts/check-release.sh is wrong.
+# The owner then opens the draft under Releases and publishes it. That makes the version's tag, which only the owner can do.
 name: Publish release
 on:
   workflow_dispatch:
@@ -57,7 +58,7 @@ jobs:
 
   # The only job that may write to the repository. It runs nothing from it, and only gets the checked files.
   publish:
-    name: Publish
+    name: Make the draft
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -67,11 +68,11 @@ jobs:
         with:
           name: release
           path: release
-      - name: Publish the release
+      - name: Make the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          gh release create "v$VERSION" release/files/* \
+          gh release create "v$VERSION" release/files/* --draft \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "CML Companion $VERSION" --notes-file release/notes.md
