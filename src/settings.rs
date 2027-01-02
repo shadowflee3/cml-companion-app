@@ -51,6 +51,21 @@ impl Danger {
     }
 }
 
+/// For op leads only: somebody from their blacklist, or from an organization on it, is in the party of an op.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Warning {
+    pub id: String,
+    pub title: String,
+    pub text: String,
+}
+
+impl Warning {
+    fn from_json(v: &Value) -> Self {
+        let text = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
+        Warning { id: text("id"), title: text("title"), text: text("text") }
+    }
+}
+
 /// The member's settings from `/api/companion/config`. Anything missing or odd in the answer counts as "not allowed".
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
@@ -63,6 +78,10 @@ pub struct Settings {
     pub share_crime_stat: bool,
     pub import_blueprints: bool,
     pub import_kills: bool,
+    /// An op is on, or about to start, and the member lets the app check their party for the leads' list (party.rs).
+    pub check_party: bool,
+    /// What the leads should know now. Empty for everybody else.
+    pub warnings: Vec<Warning>,
     /// The name of the op that is live now, if there is one.
     pub live_op: Option<String>,
     /// What other members reported in the last hour, on any game server.
@@ -87,6 +106,8 @@ impl Settings {
             share_crime_stat: on("share_crime_stat"),
             import_blueprints: on("import_blueprints"),
             import_kills: on("import_kills"),
+            check_party: on("check_party"),
+            warnings: v["warnings"].as_array().into_iter().flatten().map(Warning::from_json).collect(),
             live_op: v["live_op"]
                 .as_object()
                 .map(|op| op.get("name").and_then(Value::as_str).unwrap_or("unnamed").to_owned()),

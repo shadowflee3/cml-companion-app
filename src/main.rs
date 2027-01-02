@@ -1,6 +1,6 @@
 //! CML Companion reads Star Citizen's official game telemetry on the player's own PC. Once the member has paired the
 //! app with their CML.tools account and turned sharing on, it uploads their ship, seat and status, and, only if they
-//! allow it, their location, health and CrimeStat. PRIVACY.md lists everything.
+//! allow it, their location, health and CrimeStat. README.md lists everything that it sends.
 //!
 //! It never reads game memory, never uploads the aUEC balance, and never asks for the RSI password. The Game Telemetry
 //! passphrase only goes to the game on this PC. It only presses a game action when the member touches a button on their
@@ -37,6 +37,7 @@ mod kills;
 mod live;
 mod mock;
 mod pairing;
+mod party;
 #[cfg(target_os = "linux")]
 mod prefixes;
 mod priority;

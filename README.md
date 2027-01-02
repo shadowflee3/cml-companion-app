@@ -33,7 +33,7 @@ tray, see [below](#on-linux).
 - **Star Citizen's Game Telemetry.** This is an official feature that you turn on in the game's options. The app
   connects to it at `127.0.0.1`, which means "this PC only".
 - **`Game.log`**, a text file the game writes, and the older logs next to it. The app checks where they are, but only
-  opens them if you turn on blueprint import or the kill feed.
+  opens them if you turn on blueprint import, the kill feed or the check of your party.
 - **Your PC's name**, so you can tell your PCs apart on your profile.
 - **Its own settings**, in `%APPDATA%\CML Companion` on Windows and `~/.config/CML Companion` on Linux.
 - **On Linux, also the list of your running programs and the folders where game launchers keep Star Citizen.** That is
@@ -49,8 +49,8 @@ on.
 ## What it sends, and when
 
 Everything goes to `https://cml.tools`, unless you choose another site yourself with `cml-companion pair --site`.
-[PRIVACY.md](PRIVACY.md) lists it all, and [docs/telemetry-fields.txt](docs/telemetry-fields.txt) goes through the
-game's data field by field.
+This table lists it all. [docs/telemetry-fields.txt](docs/telemetry-fields.txt) goes through the game's data field by
+field, and [PRIVACY.md](PRIVACY.md) is the app's privacy page.
 
 | What | When |
 |---|---|
@@ -61,6 +61,7 @@ game's data field by field.
 | Health, oxygen and other body readings | Only if you also tick health |
 | Your CrimeStat | Only if you also switch on CrimeStat |
 | Blueprint names from `Game.log` | Only if you turn on blueprint import |
+| Who is in your party during an op, by name and the game's number, from `Game.log`. This includes other players' names | Only if you turn on "Check my party during ops", from an hour before an op until it ends |
 | Who killed whom, with the weapon, from `Game.log`. This includes other players' names | Only while sharing is on, and only if you also turn on the kill feed |
 | Everything that the game tells the app, locked so that the site can't read it, for your own Edge screen | Only if you turn on the Edge screen: up to four times a second while its page is open |
 | A request for your org's op, ships and people, for the Edge screen | Only if you turn on the Edge screen: every 5 to 15 seconds while its page is open |
@@ -76,6 +77,15 @@ your own Edge screen.
 reading that the game makes. When only others look, who may see your telemetry on the site, it sends five a second.
 While nobody looks, it sends none of these. The same choices count for them as for the readings every 5 seconds: what
 you don't share isn't in them. `src/live/` is all of it. cml.tools passes them on and doesn't store them.
+
+**The check of your party** is for CML's op leads, who want to know when somebody they don't trust joins an op. It is off
+until you turn on "Check my party during ops" on your profile page on cml.tools. Then, from an hour before an op until it
+ends, the app reads in `Game.log` who is in your party. Each time that changes, it sends the list: for each person the
+number that the game has for them, and their name if the log has it. It sends nothing else about them, such as where they
+are or what they do, and your own name isn't in the list. cml.tools compares the list with the leads' blacklist and looks
+up which organizations those players show on their public RSI page. If something fits, the leads get a warning on the
+site, in their Discord channel and from their own app, and see that it came from your app. cml.tools writes nothing
+down about the others. It works with telemetry sharing off too. **Pause sharing** stops it. `src/party.rs` is all of it.
 
 Sharing can be "only during ops" or "whenever I play". You choose on cml.tools.
 
@@ -296,7 +306,7 @@ Start with these:
 | `src/session/mod.rs` | The main loop. `may_send` adds the pause. `upload` sends the readings every 5 seconds. Apart from it, only `src/live/` and the locked Edge screen send telemetry |
 | `src/privacy.rs` | Takes private fields out of the game's data |
 | `src/tracker.rs`, `src/snapshot.rs` | Turn the game's data into events and a status |
-| `src/gamelog.rs`, `src/kills.rs`, `src/blueprints.rs` | Read blueprint and death lines from `Game.log` |
+| `src/gamelog.rs`, `src/kills.rs`, `src/party.rs`, `src/blueprints.rs` | Read blueprint and death lines, and who is in the party, from `Game.log` |
 | `src/site.rs`, `src/pairing.rs` | Every request to the site, apart from updates |
 | `src/update.rs`, `src/desktop/updates.rs` | Check and install updates |
 | `src/address.rs` | Which addresses the app may talk to |

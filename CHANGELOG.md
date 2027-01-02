@@ -1,5 +1,18 @@
 # Changes
 
+## 0.9.0 (January 1, 2027)
+
+- New: **Check my party during ops**. **It is off until you turn it on** on your profile page on cml.tools. From an hour
+  before an op until it ends, the app reads in `Game.log` who is in your party, and sends the other players' names and
+  the game's numbers for them to cml.tools. Nothing else about them is sent. The site compares them with the op leads'
+  blacklist of people and organizations, and looks at the organizations on their public RSI page. Leads get a warning
+  when something fits. The site writes nothing down about the others. It works on its own, also with sharing off, and
+  **Pause sharing** stops it.
+- Op leads get a message from the app when somebody from their blacklist, or a member of an organization on it, is in
+  the party of an op.
+- On Linux: the part that talks to the desktop (zbus) is updated, because of two known problems in it. Another program of
+  yours could make the app hang or use up its memory (RUSTSEC-2026-0740 and RUSTSEC-2026-0752).
+
 ## 0.8.0 (December 29, 2026)
 
 - **Your telemetry in real time.** While you have your own readings open on cml.tools, the app sends up to 20 a second,

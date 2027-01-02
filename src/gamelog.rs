@@ -1,6 +1,6 @@
 //! Reads Star Citizen's Game.log, a plain text file that the game writes for the player, and the older logs in the
 //! `logbackups` folder. It only reads them. This file finds "Received Blueprint" messages for the blueprint import
-//! (see blueprints.rs); kills.rs finds death lines. No other text from the log is sent.
+//! (see blueprints.rs); kills.rs finds death lines and party.rs who is in the party. No other text from the log is sent.
 //!
 //! A blueprint line looks like this in the English client:
 //!   <...> [Notice] <SHUDEvent_OnNotification> Added notification "Received Blueprint: P4-AR Rifle: " [..]
@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use memchr::memmem::Finder;
 
@@ -197,6 +197,16 @@ impl Tail {
     /// Leaves out everything written so far.
     pub fn skip_to_end(&mut self) {
         self.offset = self.path.metadata().map_or(0, |m| m.len());
+    }
+
+    /// The game has started a fresh log since the last call of `new_text`, so that one begins at the top.
+    pub fn began_anew(&self) -> bool {
+        self.path.metadata().is_ok_and(|m| m.len() < self.offset)
+    }
+
+    /// How long the game hasn't written to it.
+    pub fn quiet_for(&self) -> Duration {
+        written_at(&self.path).and_then(|at| at.elapsed().ok()).unwrap_or_default()
     }
 
     /// The whole lines that were added since the last call, `MAX_READ` bytes at most. Empty when there are no more.

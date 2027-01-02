@@ -309,3 +309,82 @@ async fn tells_about_a_danger_on_the_own_game_server_once() {
     session.read_settings().await;
     assert_eq!(*told.lock().unwrap(), ["Yela. Tarn reported it."]);
 }
+
+/// The party goes to the site only while the site asks for it, not while paused, and only when it changed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_party_is_sent_only_when_the_site_asks() {
+    let folder = crate::test_folder("party-session");
+    let t = "<2026-12-31T02:28:23.034Z>";
+    let joined = |name: &str, number: u64| {
+        format!(
+            "{t} [Notice] <SHUDEvent_OnNotification> Added notification \"New Member Joined\r\n{t} {name} has joined the party.: \" [3]\r\n\
+             {t} [Notice] <CPartyMarkerComponent RWES> Streamed in party marker id 1. TrackedEntityId: {number} [x]\r\n"
+        )
+    };
+    std::fs::write(folder.join("Game.log"), joined("Made-Up_1", 300_000_000_001)).unwrap();
+    // The answer to the settings changes during the test. Sharing telemetry is off: the check doesn't depend on it.
+    let asks = Arc::new(AtomicBool::new(false));
+    let site_asks = asks.clone();
+    let site = TestSite::serve(Duration::ZERO, move |request| {
+        let settings =
+            json!({ "uploads_enabled": true, "sharing": false, "check_party": site_asks.load(Ordering::SeqCst) });
+        let body = if request.path.ends_with("/config") { settings } else { json!({ "ok": true }) };
+        ("200 OK".to_owned(), body.to_string().into_bytes())
+    })
+    .await;
+    let parties = || -> Vec<Value> {
+        site.requests()
+            .into_iter()
+            .filter(|r| r.path == "/api/companion/party")
+            .map(|r| r.body["people"].clone())
+            .collect()
+    };
+    let control = Arc::<Control>::default();
+    let mut session = session(&site, &control);
+    session.game_folder = folder.to_str().map(str::to_owned);
+
+    session.read_settings().await;
+    session.check_party().await;
+    assert!(parties().is_empty(), "the site didn't ask");
+    asks.store(true, Ordering::SeqCst);
+    session.read_settings().await;
+    control.set_paused(true);
+    session.check_party().await;
+    assert!(parties().is_empty(), "paused");
+    control.set_paused(false);
+    session.check_party().await;
+    session.check_party().await;
+    let one = json!([{ "id": "300000000001", "name": "Made-Up_1" }]);
+    assert_eq!(parties(), std::slice::from_ref(&one), "once, because nothing changed");
+    let two = joined("Made-Up_1", 300_000_000_001) + &joined("Made-Up_2", 300_000_000_002);
+    std::fs::write(folder.join("Game.log"), two).unwrap();
+    session.check_party().await;
+    assert_eq!(parties().len(), 2);
+    assert_eq!(parties()[1][1], json!({ "id": "300000000002", "name": "Made-Up_2" }));
+    asks.store(false, Ordering::SeqCst);
+    session.read_settings().await;
+    session.check_party().await;
+    assert_eq!(parties().len(), 2, "the op is over");
+    assert!(!site.requests().iter().any(|r| r.path == "/api/companion/ingest"));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[tokio::test]
+async fn a_lead_hears_once_about_each_warning() {
+    let mut settings = sharing(300);
+    settings["warnings"] =
+        json!([{ "id": "1id", "title": "On the blacklist: Made-Up_1", "text": "Rammed the Polaris" }]);
+    let site = TestSite::start(settings).await;
+    let config = Config { site: site.address.clone(), token: Some("t".into()), ..Default::default() };
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let kept = told.clone();
+    let out: Sink = Arc::new(move |note| {
+        if let Note::Warning(warning) = note {
+            kept.lock().unwrap().push(format!("{}. {}", warning.title, warning.text));
+        }
+    });
+    let mut session = Session::new(&config, Arc::default(), out);
+    session.read_settings().await;
+    session.read_settings().await;
+    assert_eq!(*told.lock().unwrap(), ["On the blacklist: Made-Up_1. Rammed the Polaris"]);
+}

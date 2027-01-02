@@ -20,7 +20,8 @@ use crate::config::{self, Config};
 use crate::edge::{Live, Stage};
 use crate::kills::KillWatch;
 use crate::live::{self, Allowed};
-use crate::settings::{Danger, Settings};
+use crate::party::{self, PartyWatch};
+use crate::settings::{Danger, Settings, Warning};
 use crate::site::{Site, SiteError};
 use crate::tracker::Tracker;
 
@@ -51,6 +52,8 @@ const READ_BLUEPRINTS_EVERY: Duration = Duration::from_secs(60);
 /// While all logs are being read, which goes on beside the loop.
 const LOOK_AT_LOG_READER_EVERY: Duration = Duration::from_secs(5);
 const READ_KILLS_EVERY: Duration = Duration::from_secs(15);
+/// A lead wants to know at once who joined. Only new text of the log is read.
+const LOOK_AT_PARTY_EVERY: Duration = Duration::from_secs(3);
 /// How long to look for the game often. The tray usually starts before the game does.
 const LOOK_OFTEN_FOR: Duration = Duration::from_secs(120);
 
@@ -75,6 +78,8 @@ pub enum Note {
     Sent,
     /// Another member reported a danger on the member's own game server.
     Danger(Danger),
+    /// For leads: somebody from their blacklist is in the party.
+    Warning(Warning),
 }
 
 pub type Sink = Arc<dyn Fn(Note) + Send + Sync>;
@@ -186,6 +191,7 @@ pub async fn run(config: Config, game: Game, control: Arc<Control>, out: Sink) -
             Some(()) = site_says_changed.recv() => session.read_settings().await,
             () = sleep_until(session.next_blueprints), if !game.mock => session.read_blueprints().await,
             () = sleep_until(session.next_kills), if !game.mock => session.read_kills(),
+            () = sleep_until(session.next_party), if !game.mock => session.check_party().await,
             () = control.changed.notified() => {
                 if control.stopped() {
                     session.finish().await;
@@ -244,6 +250,8 @@ struct Session {
     queue: Vec<Value>,
     blueprints: BlueprintWatch,
     kills: KillWatch,
+    party: PartyWatch,
+    game_folder: Option<String>,
     was_paused: bool,
     /// `Control::pauses` when this was last looked at.
     pauses_seen: usize,
@@ -254,11 +262,12 @@ struct Session {
     next_settings: Instant,
     next_blueprints: Instant,
     next_kills: Instant,
+    next_party: Instant,
     last_status: ConnectionStatus,
     /// The last lines said about the settings and about uploads, so that they aren't repeated every time.
     last_summary: String,
     last_answer: String,
-    /// The dangers that the member knows about.
+    /// The dangers and warnings that the member knows about.
     told: HashSet<String>,
 }
 
@@ -279,11 +288,14 @@ impl Session {
             queue: Vec::new(),
             blueprints: BlueprintWatch::default(),
             kills: KillWatch::default(),
+            party: PartyWatch::default(),
+            game_folder: None,
             last_upload: now,
             next_upload: now + FIRST_UPLOAD,
             next_settings: now + READ_SETTINGS_EVERY,
             next_blueprints: now + Duration::from_secs(10),
             next_kills: now + READ_KILLS_EVERY,
+            next_party: now + LOOK_AT_PARTY_EVERY,
             last_status: ConnectionStatus::disconnected(),
             last_summary: String::new(),
             last_answer: String::new(),
@@ -330,6 +342,7 @@ impl Session {
     fn look_for_logs(&mut self, config: &Config) {
         self.blueprints.look_for_log(config);
         self.kills.look_for_log(config.game_folder.as_deref());
+        self.game_folder.clone_from(&config.game_folder);
     }
 
     fn on_arrival(&mut self, arrival: Arrival) {
@@ -465,6 +478,7 @@ impl Session {
         let open = self.settings.as_ref().is_some_and(Settings::may_send);
         self.next_settings = Instant::now() + if open { READ_SETTINGS_EVERY } else { READ_SETTINGS_WHILE_CLOSED_EVERY };
         self.tell_dangers();
+        self.tell_warnings();
         self.out(Note::Settings(result));
         if too_old {
             self.out(Note::SettingsTooOld);
@@ -481,6 +495,15 @@ impl Session {
         for danger in dangers.filter(|danger| danger.server == server) {
             if self.told.insert(danger.id.clone()) {
                 (self.out)(Note::Danger(danger.clone()));
+            }
+        }
+    }
+
+    /// Tells a lead once about each of them.
+    fn tell_warnings(&mut self) {
+        for warning in self.settings.iter().flat_map(|settings| &settings.warnings) {
+            if self.told.insert(warning.id.clone()) {
+                (self.out)(Note::Warning(warning.clone()));
             }
         }
     }
@@ -540,6 +563,30 @@ impl Session {
                 self.enqueue(events);
             }
             _ => self.kills.skip(),
+        }
+    }
+
+    /// The check of the party has its own switch on the site, like the blueprint import.
+    fn may_check_party(&self) -> bool {
+        let on = self.settings.as_ref().is_some_and(|s| s.uploads_enabled && s.check_party);
+        on && !self.control.paused() && self.settings_read.elapsed() < SETTINGS_GOOD_FOR
+    }
+
+    async fn check_party(&mut self) {
+        self.next_party = Instant::now() + LOOK_AT_PARTY_EVERY;
+        if !self.may_check_party() {
+            self.party.forget();
+            return;
+        }
+        let Some(people) = self.party.look(self.game_folder.as_deref()) else {
+            return;
+        };
+        match self.site.send_party(&party::message(&people)).await {
+            Ok(StatusCode::OK) => self.party.was_sent(people),
+            // The op is over, or the member switched it off: read the settings.
+            Ok(StatusCode::FORBIDDEN) => self.next_settings = Instant::now(),
+            // The site is busy or away. Nothing gets lost: what it has is compared again.
+            _ => self.next_party = Instant::now() + 5 * LOOK_AT_PARTY_EVERY,
         }
     }
 
