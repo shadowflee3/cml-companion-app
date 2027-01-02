@@ -10,6 +10,8 @@
   **Pause sharing** stops it.
 - Op leads get a message from the app when somebody from their blacklist, or a member of an organization on it, is in
   the party of an op.
+- On Linux: the part that talks to the desktop (zbus) is updated, because of two known problems in it. Another program of
+  yours could make the app hang or use up its memory (RUSTSEC-2026-0740 and RUSTSEC-2026-0752).
 
 ## 0.8.0 (December 29, 2026)
 
