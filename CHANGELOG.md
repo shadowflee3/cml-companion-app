@@ -1,6 +1,6 @@
 # Changes
 
-## 0.9.0 (not published yet)
+## 0.9.0 (January 1, 2027)
 
 - New: **Check my party during ops**. **It is off until you turn it on** on your profile page on cml.tools. From an hour
   before an op until it ends, the app reads in `Game.log` who is in your party, and sends the other players' names and
