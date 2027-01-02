@@ -388,6 +388,20 @@ button.alarm { display: flex; justify-content: space-between; align-items: cente
 .me-parts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8em; }
 .me-parts > :last-child { grid-column: 1 / -1; }
 
+.danger { background: #4a1712; }
+.ends .ask { display: flex; }
+.ends .ask .key { min-height: 2.4em; }
+.call { flex-wrap: wrap; }
+.way { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .7em; }
+.way-arrow { width: 3.4em; height: 3.4em; flex: none; fill: var(--gold); }
+.way-words { flex: 1; min-width: 9em; display: grid; }
+.way .key { flex: none; min-height: 2.4em; background: var(--panel); }
+.way .answer { flex: 1 0 100%; }
+.steps { padding-left: 1.2em; display: grid; gap: .3em; }
+.paste { width: 100%; min-height: 2.6em; padding: 0 .6em; border: 2px solid var(--line); border-radius: .45em; }
+.paste { background: var(--back); color: inherit; font: inherit; }
+.key:disabled, .chip:disabled { opacity: .6; }
+
 /* ---- A window over the page, and the red edge after a hit ---- */
 
 dialog {
@@ -435,6 +449,10 @@ dialog::backdrop { background: #06080ab8; }
   .label { pointer-events: auto; }
 }
 
+/* ---- The Map tab. The map has a look of its own, in map/map.css. ---- */
+
+.map-place { height: 100%; min-height: 0; }
+
 /* ---- Not as wide as the Edge: your buttons come before the numbers, or stand beside them ---- */
 
 @media (max-aspect-ratio: 2/1), (max-width: 1199px) {
@@ -450,7 +468,7 @@ dialog::backdrop { background: #06080ab8; }
 
 @media (min-aspect-ratio: 2/1) {
   body { grid-template: minmax(0, 1fr) / auto minmax(0, 1fr); }
-  nav { order: 0; width: 5.4em; grid-auto-flow: row; grid-template-rows: repeat(4, minmax(0, 1fr)) auto; }
+  nav { order: 0; width: 5.4em; grid-auto-flow: row; grid-template-rows: repeat(5, minmax(0, 1fr)) auto; }
   nav { grid-auto-columns: auto; }
   .columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .columns.one { grid-template-columns: minmax(0, 1fr); }

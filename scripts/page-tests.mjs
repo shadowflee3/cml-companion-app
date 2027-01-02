@@ -21,6 +21,14 @@ const { drawShip } = await page('drawn-ship.js');
 const { drawSchematic } = await page('schematic.js');
 const { unpack } = await page('ships.js');
 const { clock, metres, until } = await page('frame.js');
+const { BODIES } = await page('bodies.js');
+const { bodyAt, compass, turnText, turnTo, wayTo } = await page('where.js');
+const { answerText, wayText } = await page('spot.js');
+const { Places, about, chain, distance, stopFor } = await page('map/places.js');
+const { driveFrom, flightTime, minutes, stockDrive, unpackDrives } = await page('map/travel.js');
+const { KINDS, Planner, isSame, passes } = await page('map/routes.js');
+const { Guide, Track } = await page('map/guide.js');
+const { fromFrame, fromReports, fromShips } = await page('map/source.js');
 
 // ---- The lists fit those of the app ----
 
@@ -300,4 +308,253 @@ test('reads the files in a zip', async () => {
   assert.deepEqual(Buffer.from(await files[0].read()), model);
   assert.equal(Buffer.from(await files[1].read()).toString(), 'logo');
   await assert.rejects(readZip(new Blob(['no zip'])), /not a zip/);
+});
+
+// ---- The way to someone ----
+
+/** A place on a planet or moon by its latitude and longitude in degrees, `up` metres above the ground. */
+function placeOn(name, latitude, longitude, up = 0) {
+  const body = BODIES.find((each) => each.name === name);
+  const [lat, lon] = [latitude, longitude].map((angle) => (angle * Math.PI) / 180);
+  const far = body.radius + up;
+  return {
+    x: body.x + far * Math.cos(lat) * Math.cos(lon),
+    y: body.y + far * Math.cos(lat) * Math.sin(lon),
+    z: body.z + far * Math.sin(lat),
+    at: 0,
+  };
+}
+const isNear = (value, wanted, most, what) => assert.ok(Math.abs(value - wanted) <= most, `${what}: ${value}`);
+
+test('the way to someone on the same moon', () => {
+  // A degree on Daymar, 295 km from its middle, is 5149 metres.
+  for (const [latitude, longitude, bearing] of [[1, 20, 0], [0, 21, 90], [-1, 20, 180], [0, 19, 270]]) {
+    const way = wayTo(placeOn('Daymar', latitude, longitude), placeOn('Daymar', 0, 20, 500), 500);
+    isNear(turnTo(way.bearing, bearing), 0, 0.1, `bearing to ${latitude}, ${longitude}`);
+    isNear(way.distance, 5149, 1, 'distance');
+    isNear(way.above, -500, 0.01, 'height');
+  }
+  const close = wayTo(placeOn('Daymar', 10, 20), placeOn('Daymar', 10.0001, 20));
+  isNear(close.distance, 0.51, 0.1, 'half a metre');
+});
+
+test('a spot turns with its planet', () => {
+  const hour = 3600000;
+  const spot = placeOn('Daymar', 10, 20);
+  // Daymar turns once in 2.48 hours. So an hour later the same spot is this much further.
+  const later = { ...placeOn('Daymar', 10, 20 + 360 / 2.48), at: hour };
+  isNear(wayTo(spot, later).distance, 0, 1, 'the same spot an hour later');
+  assert.ok(wayTo(spot, { ...spot, at: 60000 }).distance > 10000, 'who hangs still among the stars doesn’t stay there');
+  // This one doesn't turn.
+  isNear(wayTo(placeOn('Delamar', 5, 5), { ...placeOn('Delamar', 5, 5), at: hour }).distance, 0, 1, 'Delamar');
+});
+
+test('no direction where it would be a guess', () => {
+  const spot = placeOn('Yela', 0, 0);
+  assert.equal(wayTo(spot, placeOn('Daymar', 0, 0)).body.name, 'Yela');
+  const space = { x: 1e9, y: 0, z: 0, at: 0 };
+  assert.deepEqual(wayTo(space, { x: 1e9, y: 3000, z: 4000, at: 0 }), { distance: 5000 });
+  // The game says another height than the list of moons does, so something about it is wrong.
+  assert.deepEqual(Object.keys(wayTo(spot, placeOn('Yela', 1, 0, 1000), 90000)), ['distance']);
+  assert.ok('bearing' in wayTo(spot, placeOn('Yela', 1, 0, 1000), 1400));
+});
+
+test('every planet and moon has its own room', () => {
+  assert.equal(new Set(BODIES.map(({ name }) => name)).size, BODIES.length);
+  for (const body of BODIES) assert.equal(bodyAt(placeOn(body.name, 30, 40, 1000)), body, body.name);
+});
+
+test('says the way in few words', () => {
+  assert.deepEqual([0, 4, -40, 90, 178].map(turnText), [
+    'Straight ahead', 'Straight ahead', 'Turn left 40\u00b0', 'Turn right 90\u00b0', 'Turn around',
+  ]);
+  assert.equal(turnTo(10, 350), 20);
+  assert.deepEqual([0, 44, 359, 225].map(compass), ['north', 'north-east', 'north', 'south-west']);
+
+  const own = { ...placeOn('Daymar', 0, 20, 8000), altitude: 8000 };
+  const spot = placeOn('Daymar', 0, 21);
+  const flying = wayText(spot, own, 50);
+  assert.equal(flying.words, 'Turn right 40\u00b0');
+  assert.equal(flying.more, '5149 m along the ground, 8000 m lower, heading 90\u00b0');
+  assert.equal(wayText(spot, own, null).words, 'Go east, 90\u00b0');
+  const [there, here] = [0, 4000].map((y) => ({ x: 1e9, y, z: 0, at: 0 }));
+  assert.equal(wayText(there, here, 50).words, '4000 m away', 'a straight line, in open space');
+  assert.match(wayText(spot, null, 50).words, /^Check where you are/);
+  assert.match(wayText({ ...spot, here: false }, own, 50).words, /another game server/);
+  assert.match(wayText(placeOn('Yela', 0, 0), own, 50).words, /^Go to Yela first/);
+});
+
+test('each word of the app about your spot has a text', () => {
+  const code = ['src/chat/mod.rs', 'src/chat/typing.rs', 'src/edge/http.rs', 'src/edge/org.rs'].map((path) => file(path).toString());
+  const parts = code.map((text) => text.split('#[cfg(test)]')[0]).join('\n');
+  const words = [...parts.matchAll(/(?:Err\(|ok_or\(|=> |return )"([a-z]+_[a-z_]+)"/g)].map(([, word]) => word);
+  assert.ok(words.length > 12, words.join());
+  const missing = words.filter((word) => word !== 'by_hand' && answerText(word) === answerText('what?'));
+  assert.deepEqual(missing, []);
+});
+
+// ---- The star map ----
+
+const places = new Places(JSON.parse(file('src/edge/page/map/places.json')));
+const drives = unpackDrives(JSON.parse(file('src/edge/page/map/drives.json')));
+const driveNamed = (name) => drives.drives.find((drive) => drive.name === name);
+const placeNamed = (name, system = 'Stanton') => places.named(system, name);
+
+test('the map has every planet, moon and city, each in its place', () => {
+  for (const { name } of BODIES) if (name !== 'Delamar') assert.ok(places.anywhere(name), name);
+  for (const city of ['Lorville', 'Orison', 'Area 18', 'New Babbage', 'Levski']) assert.ok(places.search(city)[0], city);
+  for (const place of places.all) {
+    assert.ok(place.kind === 'star' || chain(place).at(-1).kind === 'star', `${place.name} belongs to no star`);
+    if (place.isGround) assert.ok(distance(place, place.parent) < place.parent.radius * 1.2, `${place.name} is off its ground`);
+  }
+  assert.equal(about(placeNamed('Yela')), 'Moon of Crusader');
+  assert.equal(stopFor(placeNamed('Yela')), placeNamed('Yela'));
+});
+
+test('finds places by the names that the game sends, and by what you type', () => {
+  const at = (...path) => places.find(path);
+  assert.equal(at('Stanton System', 'Stanton', 'Crusader', 'Daymar').place, placeNamed('Daymar'));
+  assert.equal(at('Stanton System', 'Stanton', 'Crusader', 'Daymar', 'A cave').place, placeNamed('Daymar'));
+  assert.deepEqual(at('Stanton System', 'Stanton'), { system: 'Stanton', place: null });
+  assert.deepEqual(at(), { system: null, place: null });
+  assert.equal(places.search('tress')[0].name, 'Port Tressler');
+  for (const words of ['HUR-L1', 'hur l1', 'hurl1']) assert.match(places.search(words)[0].name, /^HUR-L1 /);
+  assert.equal(places.search('stanton gate', 'Nyx')[0].system, 'Nyx', 'your own system comes first');
+  assert.deepEqual(places.search('  '), []);
+});
+
+test('jumps take as long as real ones', () => {
+  // Read from the game by members: the drive, kilometres, and the game's own seconds at the start.
+  const real = [['Odyssey', 54468500, 267.4], ['Huracan', 34700000, 153], ['Huracan', 1900000, 29.15]];
+  for (const [name, km, seconds] of real) {
+    const ours = flightTime(driveNamed(name), km);
+    assert.ok(Math.abs(ours - seconds) / seconds < 0.04, `${name}: ${ours} and not ${seconds}`);
+  }
+  const drive = driveNamed('Odyssey');
+  let before = 0;
+  for (const km of [1e3, 1e5, 1e6, 3e6, 1e7, 5e7]) {
+    const now = flightTime(drive, km);
+    assert.ok(now > before, `${km} km`);
+    before = now;
+  }
+  assert.deepEqual([4, 48, 61, 200, 3700].map(minutes), ['5 s', '50 s', '1 min', '3 min', '1 h 2 min']);
+});
+
+test('every ship on the list has a drive', () => {
+  for (const shipClass of Object.keys(drives.ships)) assert.ok(stockDrive(drives, shipClass)?.speed > 0, shipClass);
+  assert.equal(stockDrive(drives, 'SOMETHING_New'), null);
+});
+
+test('tells the drive from a long jump, and never from a short one', () => {
+  const [stock, own] = [driveNamed('Voyage'), drives.drives.find(({ size, name }) => size === 1 && name === 'Atlas')];
+  const readings = (speed) => [0, 3000, 6000, 9000, 12000].map((at) => ({ at, left: 4e10 - speed(at) * at }));
+  assert.equal(driveFrom(readings(() => own.speed), drives, stock.size)?.name ?? 'Atlas', 'Atlas');
+  assert.equal(driveFrom(readings((at) => own.speed * (0.5 + at / 24000)), drives, stock.size), null, 'still speeding up');
+  assert.equal(driveFrom(readings(() => own.speed).slice(0, 2), drives, stock.size), null);
+});
+
+const planner = new Planner(places, driveNamed('Odyssey'));
+
+test('no way leads through a planet, and each one ends where you want to be', () => {
+  const ends = [
+    ['Daymar'], ['Lorville'], ['Port Tressler'], ['Area18'], ['microTech'], ['Levski', 'Nyx'], ['Ruin Station', 'Pyro'],
+  ].map((end) => placeNamed(...end));
+  for (const from of ends) {
+    for (const to of ends.filter((end) => end !== from && stopFor(from) !== end)) {
+      for (const kind of KINDS) {
+        const way = planner.way(kind, from, to);
+        const name = `${kind} from ${from.name} to ${to.name}`;
+        if (kind === 'quiet' && !way) continue;
+        assert.equal(way.jumps.at(-1).to, to, name);
+        assert.equal(way.hasTunnel, from.system !== to.system, name);
+        for (const jump of way.jumps.filter(({ isTunnel }) => !isTunnel)) {
+          assert.equal(jump.from.system, jump.to.system, name);
+          assert.ok(jump.to.isGround || !planner.isBlocked(jump.from, jump.to), name);
+        }
+      }
+      assert.ok(isSame(planner.way('fastest', from, to), planner.way('clear', from, to)), 'without a danger, both are the same');
+    }
+  }
+});
+
+test('the quiet way comes in from the side, and the third way goes round a danger', () => {
+  const [from, to] = [placeNamed('Hurston'), placeNamed('microTech')];
+  const fastest = planner.way('fastest', from, to);
+  const quiet = planner.way('quiet', from, to);
+  assert.equal(quiet.jumps.length, 2);
+  assert.ok(quiet.seconds > fastest.seconds);
+
+  // Somebody waits right on the line of the fastest way.
+  const [a, b] = [fastest.jumps[0].from, fastest.jumps[0].to];
+  const onLine = { kind: 'station', name: 'trap', system: 'Stanton', x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 };
+  const dangers = [{ what: 'Pirates', place: onLine }];
+  assert.equal(planner.way('fastest', from, to, dangers).passed.length, 1, 'the fastest way says so');
+  const clear = planner.way('clear', from, to, dangers);
+  assert.equal(clear.passed.length, 0);
+  for (const jump of clear.jumps) assert.ok(passes(jump.from, jump.to, onLine) > 1500);
+
+  const there = [{ what: 'Pirates', place: to }];
+  assert.equal(planner.way('clear', from, to, there).inside.length, 1, 'where you want to be can’t be gone round');
+});
+
+const inGame = (path, more = {}) => ({ path: ['Stanton System', 'Stanton', ...path], quantum: 'IDLE', ...more });
+
+test('the guide goes on by itself, jump by jump', () => {
+  const track = new Track(places);
+  const to = placeNamed('Port Tressler');
+  track.take(inGame(['Crusader', 'Daymar']), 0);
+  assert.equal(track.place, placeNamed('Daymar'));
+  const guide = new Guide(planner.way('quiet', track.place, to), 0);
+  const [first, second] = guide.way.jumps;
+  assert.equal(guide.follow(track, 1000), null);
+
+  const jumping = (jump, left, eta) => inGame([], { quantum: 'TRAVELING', to: jump.to.name, left, eta });
+  track.take(jumping(first, 9e9, 90), 10000);
+  track.take(jumping(first, 4e9, 40), 60000);
+  assert.equal(track.jump.total, 9e9);
+  assert.equal(guide.follow(track, 60000), null);
+  track.take(jumping(first, 1e6, 1), 99000);
+  // The game can take a while to name the place, so the end of the jump is enough.
+  track.take(inGame([], { quantum: 'COOLDOWN' }), 100500);
+  assert.equal(guide.follow(track, 100500), 'next');
+  assert.equal(guide.jump, second);
+
+  // Pulled out early: the same jump again.
+  track.take(jumping(second, 9e9, 90), 200000);
+  track.take(inGame([]), 230000);
+  assert.equal(guide.follow(track, 230000), null);
+  assert.equal(track.ended.isThere, false);
+
+  track.take(inGame(['microTech', 'Port Tressler']), 300000);
+  assert.equal(guide.follow(track, 300000), 'next');
+  assert.ok(guide.isDone);
+});
+
+test('the guide notices that you went elsewhere, but not a stop beside the way', () => {
+  const track = new Track(places);
+  track.take(inGame(['Crusader', 'Daymar']), 0);
+  const guide = new Guide(planner.way('fastest', track.place, placeNamed('Port Tressler')), 0);
+  track.take(inGame(['Crusader']), 10000);
+  assert.equal(guide.follow(track, 20000), null, 'the planet of the moon that you leave');
+  track.take(inGame(['Hurston', 'Lorville']), 30000);
+  assert.equal(guide.follow(track, 31000), null, 'not right away');
+  assert.equal(guide.follow(track, 40000), 'lost');
+});
+
+test('the map takes what the game and cml.tools send', () => {
+  assert.equal(fromFrame(null), null);
+  const travel = { state: 'QUANTUM_TRAVEL_STATE_TRAVELING', destination: { display_name: 'Hurston' }, eta_seconds: 30, remaining_distance_m: 5 };
+  const frame = {
+    actor: { state: { location: { hierarchy: [{ display_name: 'Stanton System' }, { display_name: 'Stanton' }] } } },
+    vehicle: { state: { name: 'Drake Cutlass Black', class_name: 'DRAK_Cutlass_Black', quantum_travel: travel } },
+  };
+  const own = fromFrame(frame, Date.now() - 10000);
+  assert.deepEqual([own.quantum, own.to, own.left, Math.round(own.eta)], ['TRAVELING', 'Hurston', 5, 20]);
+  assert.deepEqual(fromFrame({}).path, []);
+  const report = (here) => ({ what: 'Pirates', place: 'Yela', at: new Date().toISOString(), here });
+  assert.deepEqual(fromReports([report(true), report(false), report(null)]).map(({ isMaybe }) => isMaybe), [false, true]);
+  const crew = [{ name: 'Rook', own: true }, { name: 'Tarn' }];
+  assert.deepEqual(fromShips([{ location: 'Stanton System > Stanton', crew }, { location: null, crew }]), [
+    { name: 'Tarn', path: ['Stanton System', 'Stanton'] },
+  ]);
 });

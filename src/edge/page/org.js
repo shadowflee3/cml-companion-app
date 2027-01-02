@@ -2,16 +2,23 @@
 // page goes on, and these tabs show one line.
 import { keys, lastAnswer, readyLine } from './buttons.js';
 import { AT_HAND } from './controls.js';
+import { dangerAnswer, dangerCard, dangerKey, dangerText } from './danger.js';
 import { h } from './dom.js';
 import { ago, clock, percent, until } from './frame.js';
 import { answerCall, live, org } from './link.js';
 import { bodyNumbers, figure, heading, jump, shipNumbers, shownView, showView } from './my-ship.js';
 import { hitBanner, landingMeter } from './signals.js';
-import { bar, choose, icon, openWindow, panel, pick, quiet, recall, row, rows, update } from './ui.js';
+import { endSpot, isBusy, spotAnswer, spotKey, wayCard } from './spot.js';
+import { bar, chip, choose, icon, openWindow, panel, pick, quiet, recall, row, rows, update } from './ui.js';
 import { obstacle, you } from './you.js';
 
-/** `news` is what cml.tools said last, `message` why there is nothing. `answering` is the call that you just tapped. */
-const state = { news: null, message: 'Loading…', at: 0, answering: null, seen: new Set() };
+/**
+ * `news` is what cml.tools said last, `message` why there is nothing. `answering` is the call that you just tapped, and
+ * `clock` how far this PC's clock is ahead of the site's.
+ */
+const state = { news: null, message: 'Loading…', at: 0, answering: null, seen: new Set(), clock: 0 };
+/** What cml.tools said last, or null. */
+export const orgNews = () => state.news;
 /** News older than this isn't shown any more. */
 const TOO_OLD_MS = 60000;
 
@@ -25,7 +32,10 @@ export async function askForNews() {
     if (!answer.message && !LISTS.every((name) => Array.isArray(answer[name]))) {
       answer.message = 'Update this app to see the org again. You can do that in the tray menu.';
     }
-    if (!answer.message) Object.assign(state, { news: answer, message: null, at: Date.now() });
+    if (!answer.message) {
+      const ahead = Date.now() - Date.parse(answer.at);
+      Object.assign(state, { news: answer, message: null, at: Date.now(), clock: ahead || 0 });
+    }
     else if (!answer.is_passing || Date.now() - state.at > TOO_OLD_MS) {
       Object.assign(state, { news: null, message: answer.message });
     }
@@ -36,10 +46,13 @@ export async function askForNews() {
 }
 
 const urgent = () => state.news?.help.filter((call) => call.kind) ?? [];
+/** Dangers on your own game server that someone else reported. An older cml.tools sends none. */
+const near = () => state.news?.dangers?.filter((danger) => danger.here && !danger.own) ?? [];
+const alarms = () => [...near().map(({ id }) => id), ...urgent().map(({ key }) => key)];
 
-/** For the Op tab's button: how many need help, and whether one of them is new to you. */
+/** For the Op tab's button: how many need help or are a danger to you, and whether one of them is new to you. */
 export function calls() {
-  return { count: urgent().length, isNew: urgent().some((call) => !state.seen.has(call.key)) };
+  return { count: alarms().length, isNew: alarms().some((each) => !state.seen.has(each)) };
 }
 
 // ---- Small pieces ----
@@ -99,8 +112,11 @@ function callForHelp(call, onclick) {
   const about = [
     h('b', null, call.who, ' ', h('span', { class: call.bad ? 'bad' : 'warn' }, call.what.join(', '))),
     h('span', { class: 'small muted' }, list(call.ship, call.location)),
+    call.spot && !call.mine && h('span', { class: 'small' }, 'Sent their exact spot. Press I’m on it to get it.'),
     call.coming.map(coming),
   ];
+  // Only who is on the way gets the position.
+  const way = call.spot?.x !== undefined && wayCard({ ...call.spot, at: Date.parse(call.spot.at) + state.clock });
   return h(
     'div',
     { class: 'card call', key: call.key },
@@ -116,6 +132,7 @@ function callForHelp(call, onclick) {
         },
         call.mine ? 'Can’t make it' : 'I’m on it',
       ),
+    way,
   );
 }
 
@@ -158,8 +175,8 @@ function shownHalf() {
 
 export function opTab() {
   const half = shownHalf();
-  if (half === 'op') state.seen = new Set(urgent().map((call) => call.key));
-  const count = urgent().length;
+  if (half === 'op') state.seen = new Set(alarms());
+  const count = alarms().length;
   const halves = [
     ['op', `Op and help${half === 'me' && count ? ` (${count})` : ''}`, count > 0],
     ['me', 'Me'],
@@ -192,13 +209,9 @@ function opPanel(toggle) {
       stat(news.ships_out, news.ships_out === 1 ? 'ship' : 'ships'),
       stat(news.down, 'down', news.down ? 'bad' : ''),
     ),
-    news.me &&
-      h(
-        'div',
-        { class: 'card notice', role: 'status' },
-        h('b', null, news.me.coming.length ? 'Help is on the way' : 'You’re down'),
-        news.me.coming.length ? news.me.coming.map(coming) : h('p', null, 'Nobody has answered yet.'),
-      ),
+    news.me && aboutYou(news.me),
+    news.dangers && [askKeys(), spotAnswer(), dangerAnswer()],
+    news.dangers?.map((danger) => dangerCard(danger, askForNews)),
     news.server && servers(news.server),
     rows(
       row('Doing now', list(news.doing.map(({ n, name }) => `${n} ${name.toLowerCase()}`))),
@@ -207,6 +220,21 @@ function opPanel(toggle) {
     news.log.length > 0 && [h('h2', null, 'Just now'), h('ol', { class: 'log' }, news.log.slice(0, 5).map(logLine))],
   );
 }
+
+function aboutYou({ coming: helpers, spot }) {
+  const title = helpers.length ? 'Help is on the way' : spot ? 'You asked for help' : 'You’re down';
+  const end = () => endSpot().then(askForNews);
+  return h(
+    'div',
+    { class: 'card notice', role: 'status' },
+    h('b', null, title),
+    helpers.length ? helpers.map(coming) : h('p', null, 'Nobody has answered yet.'),
+    spot && chip('I’m fine now', end, { disabled: isBusy() }),
+  );
+}
+
+/** Ask for help and warn others. Only for a cml.tools that sends `dangers`: an older one can't do either. */
+const askKeys = () => h('div', { class: 'keys ask' }, spotKey(askForNews), dangerKey(askForNews));
 
 const servers = ({ away }) =>
   away.length
@@ -232,16 +260,17 @@ function helpPanel() {
 function mePanel(toggle) {
   const shown = shownView() === 'body' ? 'body' : 'ship';
   const views = pick('Ship or body', [['ship', 'Ship'], ['body', 'Body']], shown, showView);
-  const [first, ...more] = urgent();
+  const needs = urgent().map(({ who, what }) => `${who}: ${what.join(', ')}`);
+  const [first, ...more] = [...near().map(dangerText), ...needs];
   const problem = obstacle();
   return panel(
     { label: 'You' },
-    h('div', { class: 'ends' }, toggle, views),
+    h('div', { class: 'ends' }, toggle, state.news?.dangers && askKeys(), views),
     first &&
       h(
         'button',
         { type: 'button', class: 'alarm', onclick: () => choose('op half', 'op') },
-        `${first.who}: ${first.what.join(', ')}${more.length ? `, and ${more.length} more` : ''}`,
+        `${first}${more.length ? `, and ${more.length} more` : ''}`,
         h('span', null, 'Show'),
       ),
     h(
@@ -257,6 +286,8 @@ function mePanel(toggle) {
       h(
         'div',
         { class: 'stack scroll' },
+        [spotAnswer(), dangerAnswer()],
+        state.news?.me?.spot && aboutYou(state.news.me),
         readyLine(),
         AT_HAND[shown].map(({ name, list: actions }) => h('div', { key: name }, h('h3', null, name), keys(actions))),
         lastAnswer(),

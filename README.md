@@ -38,6 +38,9 @@ tray, see [below](#on-linux).
 - **On Linux, also the list of your running programs and the folders where game launchers keep Star Citizen.** That is
   how it finds `Game.log`. Nothing of this is sent. `src/prefixes.rs` has the list of folders.
 
+- **The clipboard, for one moment:** only after you tap **Send my spot** or **Check where I am** on the Edge screen, for
+  the position that the game puts there.
+
 It doesn't read the game's memory or ask for your RSI password. It never does anything in the game by itself. The only
 way it can press something is a button that you touch on the Edge screen, described below. That is off until you turn it
 on.
@@ -59,6 +62,8 @@ game's data field by field.
 | Who killed whom, with the weapon, from `Game.log`. This includes other players' names | Only while sharing is on, and only if you also turn on the kill feed |
 | A request for your org's op, ships and people, for the Edge screen | Only if you turn on the Edge screen: every 5 to 15 seconds while its page is open |
 | "I'm on it" for a member who needs help, or that you can't make it | Only when you touch that button on the Edge screen |
+| A danger report: the kind, the place, where you are jumping to, and your game server | Only when you touch **Report danger** on the Edge screen |
+| Your exact position, with the place, your ship and your game server | Only when you touch **Send my spot** on the Edge screen |
 | A check for a new app version | 20 seconds after the app starts, then every 6 hours. Every 5 minutes after a failed check, or while an update waits |
 
 Your aUEC balance and CrimeStat never leave your PC. Neither does the game's telemetry passphrase.
@@ -99,7 +104,8 @@ doesn't work for you.
 The app can show a page on a small touch screen next to your monitor, such as a Corsair Xeneon Edge. It shows everything
 that the game tells the app, five times a second: your ship with its shields and systems, the numbers of your flight,
 your body, your contract, and whether lag comes from your PC or from the server. It has buttons for your ship: landing
-gear, lights, doors, power, quantum jump and so on. And it shows your org's op and who needs help.
+gear, lights, doors, power, quantum jump and so on. It has a star map with routes. And it shows your org's op and who
+needs help.
 
 1. Right-click the tray icon and tick **Edge screen on this PC**. The app says what the page shows and asks if you want
    it. After your yes it copies a line of code for iCUE. (On Linux it shows a link.)
@@ -123,11 +129,26 @@ What to know about it:
   the answer on.
 - **One touch is one action.** Nothing is pressed by itself, on a timer, or because of what happens in the game. CIG's
   terms ask for that too.
+- **Send my spot and Check where I am** type one command into the game's chat, on Windows only: `/showlocation`. The app
+  brings the game to the front and presses Enter, Ctrl+V and Enter. It checks before each key that the game is in front,
+  waits until you hold no key, and does nothing while a menu of the game is open. The game then copies your position to
+  the clipboard, in place of what was there. The first time, the page explains this before anything happens. You can also
+  type the command yourself and paste the answer into the page. `src/chat/typing.rs` is all of it.
+- **The way to someone** is worked out on this PC from their position and yours. On a planet or moon it is a direction, a
+  distance along the ground and how much higher or lower they are. In open space it is only a distance, in a straight
+  line. The sizes and the turning of the planets are measured by players, so expect it to be off by a few hundred metres.
 - **Nobody else can fly your ship.** Presses go from the page to this app to your game. They never go through cml.tools.
 - **Some actions are left out on purpose:** self destruct, eject, emergency exit and jettison. `src/edge/actions.rs` has
   the list of what may be pressed.
 - **Power can be switched on and off, not moved.** The game has no action yet that moves power between weapons, engines
   and shields.
+- **The map doesn't fly for you.** The game takes no destination from an app. So the map says which place to pick next in
+  the game's star map, shows the two buttons you need, and goes on when the game says that you arrived.
+- **The times on the map are worked out** from your ship's quantum drive and the distance. They fitted real jumps within
+  about 3%. Getting ready before a jump is an estimate, and the trip through a jump point isn't counted. If you changed
+  the drive, the map notices it on a long jump, or you pick it yourself.
+- **Avoid pirates can't promise that.** That way stops at a quiet place first, so that you don't come in on the straight
+  lines that most ships take and where traps wait. Around danger goes round what members reported in the last hour.
 - **The see-through ship is a fan-made drawing**, by [Sokren](https://github.com/Sokren/sc-telemetry-deck), who drew the
   ships by hand from pictures of them. No file of the game is in it, and the designs of the ships belong to Cloud
   Imperium. The engines and guns are part of the drawing. Where the other systems sit inside is our estimate.
@@ -261,10 +282,12 @@ Start with these:
 | `src/priority.rs` | Lets the game and other programs go first |
 | `src/edge/mod.rs` | The Edge screen. `Stage::press` is the only function that presses something in the game |
 | `src/edge/actions.rs` | What may be pressed |
+| `src/chat/` | "Send my spot": types `/showlocation` into the game's chat and reads the answer. `typing.rs` is the only file that presses keys |
 | `src/edge/http.rs` | The small web server for that page, and who may use it |
-| `src/edge/org.rs` | Asks cml.tools for the op, ships and people that the page shows |
+| `src/edge/org.rs` | Asks cml.tools for the op, ships and people that the page shows, and sends your danger reports and your spot |
 | `src/edge/page/` | The page. `link.js` gets the readings and sends the touches; `readings.js` lists every reading |
 | `src/edge/page/drawn-ship.js` | The hologram: a drawing by Sokren (`sokren/`) with the ship's systems inside, or our own (`schematic.js`) |
+| `src/edge/page/map/` | The star map. `routes.js` finds the ways, `travel.js` works out the times, `guide.js` follows your jumps |
 | `src/desktop/` | What the tray menu offers and does, for both systems |
 | `src/tray/` | Windows: the tray icon and the two windows |
 | `src/linux/` | Linux: the tray icon, the page in the browser, installing and starting at sign-in |

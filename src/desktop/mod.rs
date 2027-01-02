@@ -134,6 +134,7 @@ fn take_note(note: Note) {
         }
         Note::SettingsTooOld => shared.settings = None,
         Note::Sent => shared.last_sent = Some(time::local_clock()),
+        Note::Danger(danger) => shared.tell(format!("{} on your game server", danger.what), &danger.about()),
     }
 }
 

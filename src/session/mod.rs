@@ -1,6 +1,7 @@
 //! The loop that runs while the app is on: it reads the game's telemetry and uploads what the member allows.
 //! Used by the `run` command and by the tray app.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,7 +17,7 @@ use crate::blueprints::BlueprintWatch;
 use crate::config::{self, Config};
 use crate::edge::{Live, Stage};
 use crate::kills::KillWatch;
-use crate::settings::Settings;
+use crate::settings::{Danger, Settings};
 use crate::site::{Site, SiteError};
 use crate::tracker::Tracker;
 
@@ -69,6 +70,8 @@ pub enum Note {
     SettingsTooOld,
     /// The site accepted an upload.
     Sent,
+    /// Another member reported a danger on the member's own game server.
+    Danger(Danger),
 }
 
 pub type Sink = Arc<dyn Fn(Note) + Send + Sync>;
@@ -243,6 +246,8 @@ struct Session {
     /// The last lines said about the settings and about uploads, so that they aren't repeated every time.
     last_summary: String,
     last_answer: String,
+    /// The dangers that the member knows about.
+    told: HashSet<String>,
 }
 
 impl Session {
@@ -269,6 +274,7 @@ impl Session {
             last_status: ConnectionStatus::disconnected(),
             last_summary: String::new(),
             last_answer: String::new(),
+            told: HashSet::new(),
         };
         session.look_for_logs(config);
         if session.was_paused {
@@ -437,9 +443,24 @@ impl Session {
         }
         let open = self.settings.as_ref().is_some_and(Settings::may_send);
         self.next_settings = Instant::now() + if open { READ_SETTINGS_EVERY } else { READ_SETTINGS_WHILE_CLOSED_EVERY };
+        self.tell_dangers();
         self.out(Note::Settings(result));
         if too_old {
             self.out(Note::SettingsTooOld);
+        }
+    }
+
+    /// Tells the member once about each danger on the game server that they are on. The app compares the servers itself, so
+    /// this sends nothing.
+    fn tell_dangers(&mut self) {
+        let Some(server) = self.control.stage.here().and_then(|here| here.server_key()) else {
+            return;
+        };
+        let dangers = self.settings.iter().flat_map(|settings| &settings.dangers);
+        for danger in dangers.filter(|danger| danger.server == server) {
+            if self.told.insert(danger.id.clone()) {
+                (self.out)(Note::Danger(danger.clone()));
+            }
         }
     }
 

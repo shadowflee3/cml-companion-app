@@ -15,7 +15,7 @@ mod pair_window;
 mod panel;
 mod passphrase_window;
 mod updates;
-mod win32;
+pub mod win32;
 
 use std::cell::RefCell;
 use std::process::ExitCode;
