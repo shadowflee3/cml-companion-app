@@ -49,8 +49,8 @@ on.
 ## What it sends, and when
 
 Everything goes to `https://cml.tools`, unless you choose another site yourself with `cml-companion pair --site`.
-[PRIVACY.md](PRIVACY.md) lists it all, and [docs/telemetry-fields.txt](docs/telemetry-fields.txt) goes through the
-game's data field by field.
+This table lists it all. [docs/telemetry-fields.txt](docs/telemetry-fields.txt) goes through the game's data field by
+field, and [PRIVACY.md](PRIVACY.md) is the app's privacy page.
 
 | What | When |
 |---|---|
@@ -77,6 +77,15 @@ your own Edge screen.
 reading that the game makes. When only others look, who may see your telemetry on the site, it sends five a second.
 While nobody looks, it sends none of these. The same choices count for them as for the readings every 5 seconds: what
 you don't share isn't in them. `src/live/` is all of it. cml.tools passes them on and doesn't store them.
+
+**The check of your party** is for CML's op leads, who want to know when somebody they don't trust joins an op. It is off
+until you turn on "Check my party during ops" on your profile page on cml.tools. Then, from an hour before an op until it
+ends, the app reads in `Game.log` who is in your party. Each time that changes, it sends the list: for each person the
+number that the game has for them, and their name if the log has it. It sends nothing else about them, such as where they
+are or what they do, and your own name isn't in the list. cml.tools compares the list with the leads' blacklist and looks
+up which organizations those players show on their public RSI page. If something fits, the leads get a warning on the
+site, in their Discord channel and from their own app, and see that it came from your app. cml.tools writes nothing
+down about the others. It works with telemetry sharing off too. **Pause sharing** stops it. `src/party.rs` is all of it.
 
 Sharing can be "only during ops" or "whenever I play". You choose on cml.tools.
 

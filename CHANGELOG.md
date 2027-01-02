@@ -2,11 +2,12 @@
 
 ## 0.9.0 (not published yet)
 
-- New: **Check my party during ops**, off until you turn it on under My profile on cml.tools. From an hour before an op
-  until it ends, the app reads in `Game.log` who is in your party and sends their names and the game's numbers for them
-  to cml.tools, which compares them with the op leads' blacklist of people and organizations. For that the site looks at
-  the organizations on their public RSI page. The site forgets everybody it finds nothing on. Nothing else about them is
-  sent. It works on its own, also with sharing off, and **Pause sharing** stops it.
+- New: **Check my party during ops**. **It is off until you turn it on** on your profile page on cml.tools. From an hour
+  before an op until it ends, the app reads in `Game.log` who is in your party, and sends the other players' names and
+  the game's numbers for them to cml.tools. Nothing else about them is sent. The site compares them with the op leads'
+  blacklist of people and organizations, and looks at the organizations on their public RSI page. Leads get a warning
+  when something fits. The site writes nothing down about the others. It works on its own, also with sharing off, and
+  **Pause sharing** stops it.
 - Op leads get a message from the app when somebody from their blacklist, or a member of an organization on it, is in
   the party of an op.
 
